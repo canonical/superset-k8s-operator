@@ -201,8 +201,8 @@ juju model-config logging-config="<root>=INFO;unit=DEBUG"
 ```
 
 ## Relations
-### Redis
-Redis acts as both a cache and message broker for Superset services. It's a requirement to have a redis relation in order to start the Superset application.
+### Redis or Valkey
+Redis or Valkey acts as both a cache and message broker for Superset services. Exactly one of the two relations is required to start the Superset application.
 ```
 # deploy redis charm
 juju deploy redis-k8s --channel edge
@@ -217,6 +217,15 @@ juju remove-relation redis-k8s superset-k8s-ui
 juju remove-application redis-k8s
 ```
 The recommended method for relating applications to the Redis Charm is using the `redis-k8s.v0.redis` library, and utilising stored state for accessing relation data.
+
+```
+# deploy valkey charm
+juju deploy valkey --channel 9/stable --trust
+
+# relate valkey charm
+juju relate valkey superset-k8s-ui
+```
+The charm relates to Valkey through the `data_platform_libs.v0.data_interfaces` library, requesting the key pattern `superset:*` in the `database` field. `src/cache_backend.py` turns either relation into the `REDIS_*` workload environment that `templates/superset_config.py` and `templates/mcp_google_auth.py` read.
 
 ### PostgreSQL
 PostgreSQL is used as the database that stores Superset metadata (slices, connections, tables, dashboards etc.). It's a requirement to have a PostgreSQL relation to start the Superset application.

@@ -8,6 +8,13 @@ APPLICATION_PORT = 8088
 DB_NAME = "superset"
 DB_RELATION_NAME = "postgresql_db"
 REDIS_RELATION_NAME = "redis"
+VALKEY_RELATION_NAME = "valkey"
+# Every application of a deployment requests the same key pattern, so they
+# share one keyspace. Valkey grants each relation's user only the keys and
+# channels that match it.
+VALKEY_KEY_PATTERN = "superset:*"
+VALKEY_KEY_PREFIX = "superset:"
+VALKEY_CA_PATH = "/etc/superset/valkey-ca.pem"
 TRINO_CATALOG_RELATION_NAME = "trino-catalog"
 INGRESS_RELATION_NAME = "ingress"
 OAUTH_RELATION_NAME = "oauth"

@@ -27,7 +27,10 @@ groups:
         description: "Half or more of Superset instances are down\n  VALUE = {{ $value }}\n  LABELS = {{ $labels }}"
 
     - alert: WorkersDown
-      expr: 'sum(max(celery_worker_up) by (hostname)) == 0'
+      # celery-exporter reports celery_worker_up, but it does not run
+      # against Valkey, so the workers' own heartbeat counter is the
+      # other signal.
+      expr: 'sum(max(celery_worker_up) by (hostname)) == 0 or sum(rate(superset_celery_worker_heartbeat[2m])) == 0'
       for: 2m
       labels:
         severity: critical

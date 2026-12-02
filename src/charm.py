@@ -15,6 +15,7 @@ https://discourse.charmhub.io/t/4208
 # charm-function work. Suppressed for now rather than splitting the module;
 # revisit before relying on this permanently.
 
+import functools
 import json
 import logging
 import os
@@ -42,6 +43,7 @@ from ops import (
 from pydantic import ValidationError
 
 import mcp_auth
+from cache_backend import CacheBackend
 from literals import (
     ADMIN_SECRET_ID_FIELD,
     ADMIN_SECRET_KEY,
@@ -66,6 +68,8 @@ from literals import (
     SUPERSET_VERSION,
     TRINO_CATALOG_RELATION_NAME,
     UI_FUNCTION,
+    VALKEY_CA_PATH,
+    VALKEY_RELATION_NAME,
 )
 from observability import metrics_ports, metrics_services, metrics_targets
 from relations.oauth import ClientConfigError, OAuthRelation
@@ -74,6 +78,7 @@ from relations.redis import Redis
 from relations.smtp import SmtpRelation
 from relations.tls import CertificateInstallError, Certificates
 from relations.trino_catalog import TrinoCatalogRelationHandler
+from relations.valkey import Valkey
 from structured_config import CharmConfig
 from utils import load_superset_files, query_metadata_database
 
@@ -120,6 +125,9 @@ class SupersetK8SCharm(TypedCharmBase[CharmConfig]):
 
         # Handle redis relation
         self.redis_handler = Redis(self)
+
+        # Handle valkey relation
+        self.valkey_handler = Valkey(self)
 
         # Handle trino-catalog relation
         self.trino_catalog_handler = TrinoCatalogRelationHandler(self)
@@ -179,13 +187,20 @@ class SupersetK8SCharm(TypedCharmBase[CharmConfig]):
         )
 
         # Prometheus
-        targets = metrics_targets(self.model.config.get("charm-function"))
+        targets = metrics_targets(
+            self.model.config.get("charm-function"),
+            celery_exporter=self._advertises_celery_exporter(),
+        )
         if targets:
             self._prometheus_scraping = MetricsEndpointProvider(
                 self,
                 relation_name="metrics-endpoint",
                 jobs=[{"static_configs": [{"targets": targets}]}],
-                refresh_event=self.on.config_changed,
+                refresh_event=[
+                    self.on.config_changed,
+                    self.on[VALKEY_RELATION_NAME].relation_created,
+                    self.on[VALKEY_RELATION_NAME].relation_broken,
+                ],
             )
 
     def _on_reconcile(self, event):
@@ -493,42 +508,80 @@ class SupersetK8SCharm(TypedCharmBase[CharmConfig]):
         except requests.exceptions.RequestException:
             return False
 
+    def _advertises_celery_exporter(self):
+        """Return whether a worker advertises celery-exporter's port.
+
+        celery-exporter cannot run against a Valkey relation user. The
+        answer follows the relation rather than its data, because the scrape
+        job is built before any relation data is read.
+
+        Returns:
+            True while no Valkey is related.
+        """
+        return self.model.get_relation(VALKEY_RELATION_NAME) is None
+
     def _database_has_data(self):
         """Return whether the PostgreSQL relation carries usable data."""
         return self.database.get_db_uri() is not None
 
-    def _redis_has_data(self):
-        """Return whether the Redis relation carries usable data."""
-        return all(self.redis_handler.get_redis_relation_data())
+    @functools.cached_property
+    def _cache_backend(self) -> Optional[CacheBackend]:
+        """Return the server that holds the caches and the Celery broker.
+
+        The value is read once per hook, because reading Valkey's data runs
+        `secret-get`.
+
+        Returns:
+            The backend of the related server, or None when it has not
+            published its data yet or nothing is related.
+        """
+        if self.model.get_relation(VALKEY_RELATION_NAME) is not None:
+            return self.valkey_handler.get_backend()
+
+        host, port = self.redis_handler.get_redis_relation_data()
+        if host and port:
+            return CacheBackend(host=host, port=port)
+
+        return None
 
     def _relation_status(self):
         """Report on the relations the workload cannot start without.
 
         A missing relation is the operator's to fix, so it blocks, and every
-        one that is missing is named. A relation that exists but carries no
-        data yet is the remote application still settling, which resolves
-        on its own, so it waits.
+        one that is missing is named. Exactly one of Redis and Valkey holds
+        the caches and the broker, so relating both blocks too. A relation
+        that exists but carries no data yet is the remote application still
+        settling, which resolves on its own, so it waits.
 
         Returns:
             The status to report, or None when every required relation is
             usable.
         """
-        required = (
-            ("PostgreSQL", DB_RELATION_NAME, self._database_has_data),
-            ("Redis", REDIS_RELATION_NAME, self._redis_has_data),
-        )
-
-        missing = [
+        missing = []
+        if self.model.get_relation(DB_RELATION_NAME) is None:
+            missing.append("PostgreSQL")
+        cache_related = [
             name
-            for name, endpoint, _ in required
-            if self.model.get_relation(endpoint) is None
+            for name, endpoint in (
+                ("Redis", REDIS_RELATION_NAME),
+                ("Valkey", VALKEY_RELATION_NAME),
+            )
+            if self.model.get_relation(endpoint) is not None
         ]
+        if not cache_related:
+            missing.append("Redis or Valkey")
         if missing:
             return BlockedStatus(
                 f"Required relations missing: {', '.join(missing)}"
             )
+        if len(cache_related) > 1:
+            return BlockedStatus("Relate either Redis or Valkey, not both")
 
-        unready = [name for name, _, has_data in required if not has_data()]
+        unready = []
+        if not self._database_has_data():
+            unready.append("PostgreSQL")
+        if self._cache_backend is None:
+            unready.append(cache_related[0])
         if unready:
             return WaitingStatus(
                 f"Waiting for relation data: {', '.join(unready)}"
@@ -718,12 +771,9 @@ class SupersetK8SCharm(TypedCharmBase[CharmConfig]):
 
         self._validate_self_registration_role(sqlalchemy_uri)
 
-        (
-            redis_hostname,
-            redis_port,
-        ) = self.redis_handler.get_redis_relation_data()
-        if redis_hostname is None or redis_port is None:
-            raise ValueError("redis relation data is not available")
+        backend = self._cache_backend
+        if backend is None:
+            raise ValueError("cache relation data is not available")
 
         signing_keys = self._signing_keys()
 
@@ -733,8 +783,7 @@ class SupersetK8SCharm(TypedCharmBase[CharmConfig]):
             "ADMIN_PASSWORD": self.admin_password(),
             "CHARM_FUNCTION": self.config["charm-function"].value,
             "SQL_ALCHEMY_URI": sqlalchemy_uri,
-            "REDIS_HOST": redis_hostname,
-            "REDIS_PORT": redis_port,
+            **backend.environment(),
             "SQLALCHEMY_POOL_SIZE": self.config["sqlalchemy-pool-size"],
             "SQLALCHEMY_POOL_TIMEOUT": self.config["sqlalchemy-pool-timeout"],
             "SQLALCHEMY_MAX_OVERFLOW": self.config["sqlalchemy-max-overflow"],
@@ -854,10 +903,44 @@ class SupersetK8SCharm(TypedCharmBase[CharmConfig]):
             "OAUTH_CLIENT_SECRET": provider.client_secret,
         }
 
+    def _stop_disabled_services(self, container, layer):
+        """Stop every service that the layer disables.
+
+        `replan` restarts a service whose definition changed even when it
+        is disabled, so a worker's celery-exporter keeps running after the
+        move to Valkey until it is stopped.
+
+        Args:
+            container: the workload container.
+            layer: the layer the charm just added.
+        """
+        disabled = [
+            name
+            for name, service in layer["services"].items()
+            if service.get("startup") == "disabled"
+        ]
+        if not disabled:
+            return
+        for name, info in container.get_services(*disabled).items():
+            if info.current != pebble.ServiceStatus.INACTIVE:
+                container.stop(name)
+
+    def _push_cache_backend_ca(self, container):
+        """Write the CA that signs the cache server's certificate.
+
+        Args:
+            container: the workload container.
+        """
+        backend = self._cache_backend
+        if backend is not None and backend.tls and backend.tls_ca:
+            container.push(VALKEY_CA_PATH, backend.tls_ca, make_dirs=True)
+
     def _open_workload_ports(self):
         """Open exactly the ports the configured charm function serves on."""
         function = self.config["charm-function"]
-        ports = metrics_ports(function)
+        ports = metrics_ports(
+            function, celery_exporter=self._advertises_celery_exporter()
+        )
 
         if function == UI_FUNCTION:
             # Port for cache warm-up.
@@ -906,7 +989,7 @@ class SupersetK8SCharm(TypedCharmBase[CharmConfig]):
                 **metrics_services(
                     self.config["charm-function"],
                     self.name,
-                    *self.redis_handler.get_redis_relation_data(),
+                    self._cache_backend,
                 ),
             },
         }
@@ -997,15 +1080,16 @@ class SupersetK8SCharm(TypedCharmBase[CharmConfig]):
             return
 
         load_superset_files(container)
+        self._push_cache_backend_ca(container)
 
         self._open_workload_ports()
 
         logger.info("planning %s execution", APP_NAME)
+        layer = self._pebble_layer(env)
         try:
-            container.add_layer(
-                self.name, self._pebble_layer(env), combine=True
-            )
+            container.add_layer(self.name, layer, combine=True)
             container.replan()
+            self._stop_disabled_services(container, layer)
         except (pebble.ChangeError, pebble.ConnectionError) as e:
             # A pod being torn down fails the replan rather than the charm:
             # `can_connect` goes stale, and pebble goes away with the pod.
