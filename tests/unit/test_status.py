@@ -190,7 +190,7 @@ def test_status_is_reported_on_an_event_with_no_handler(ctx, probe):
     state_out = ctx.run(ctx.on.install(), state_in)
 
     assert state_out.unit_status == BlockedStatus(
-        "Required relations missing: PostgreSQL, Redis"
+        "Required relations missing: PostgreSQL, Redis or Valkey"
     )
 
 

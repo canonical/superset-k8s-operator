@@ -28,6 +28,9 @@ SIGNING_KEYS = {
 CA_PEM = (
     "-----BEGIN CERTIFICATE-----\nMIIBexample\n-----END CERTIFICATE-----\n"
 )
+VALKEY_HOST = "valkey-primary.superset-model.svc.cluster.local"
+VALKEY_USERNAME = "relation-7"
+VALKEY_PASSWORD = "valkey-password"  # nosec B105
 
 INCOMPLETE_PEBBLE_PLAN = {"services": {"superset": {"override": "replace"}}}
 
@@ -77,6 +80,47 @@ def database_provider_databag():
         "username": "postgres_user",  # nosec B105
         "password": "admin",  # nosec B105
     }
+
+
+def valkey_relation(
+    *, ready=True, tls=False, tls_ca=CA_PEM, password=VALKEY_PASSWORD
+):
+    """Build a Valkey relation as the `valkey_client` provider answers it.
+
+    Valkey sends the user and the TLS settings in Juju secrets and puts
+    only their IDs in the databag.
+
+    Args:
+        ready: whether Valkey has published the user and its endpoint.
+        tls: whether Valkey serves clients over TLS only.
+        tls_ca: the CA it publishes when TLS is on, or None for none.
+        password: the relation user's password.
+
+    Returns:
+        The Scenario `Relation`, and the secrets it refers to.
+    """
+    if not ready:
+        return Relation("valkey", remote_app_name="valkey"), ()
+
+    user = Secret({"username": VALKEY_USERNAME, "password": password})
+    tls_content = {"tls": str(tls)}
+    if tls and tls_ca:
+        tls_content["tls-ca"] = tls_ca
+    tls_secret = Secret(tls_content)
+    port = "6380" if tls else "6379"
+    relation = Relation(
+        "valkey",
+        remote_app_name="valkey",
+        remote_app_data={
+            "database": "superset:*",
+            "endpoints": f"{VALKEY_HOST}:{port}",
+            "secret-user": user.id,
+            "secret-tls": tls_secret.id,
+            "mode": "sentinel",
+            "version": "9.0.4",
+        },
+    )
+    return relation, (user, tls_secret)
 
 
 def superset_container(*, check_status=None, exec_return_code=0):

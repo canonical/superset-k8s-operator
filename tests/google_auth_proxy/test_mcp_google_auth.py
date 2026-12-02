@@ -17,6 +17,7 @@ import mcp_google_auth as m
 import pytest
 import respx
 from key_value.aio.wrappers.encryption import FernetEncryptionWrapper
+from key_value.aio.wrappers.prefix_collections import PrefixCollectionsWrapper
 
 BASE_URL = "https://mcp.superset.example"
 CLIENT_ID = "superset-mcp"
@@ -263,6 +264,58 @@ class TestBuildClientStorage:
                 "host": "redis.example",
                 "port": 6379,
                 "db": m.REDIS_DB,
+            }
+        ]
+
+    def test_a_valkey_store_authenticates_and_stays_inside_its_prefix(
+        self, monkeypatch
+    ):
+        """A Valkey relation user may only write keys under its prefix.
+
+        The store names keys `<collection>::<key>`, so the collection is
+        what has to carry the prefix, and the connection carries the
+        relation's user and TLS settings.
+        """
+        monkeypatch.setenv("REDIS_HOST", "valkey-primary.example")
+        monkeypatch.setenv("REDIS_PORT", "6380")
+        monkeypatch.setenv("REDIS_USERNAME", "relation-7-1")
+        monkeypatch.setenv("REDIS_PASSWORD", "valkey-password")
+        monkeypatch.setenv("REDIS_TLS", "true")
+        monkeypatch.setenv("REDIS_TLS_CA_FILE", "/etc/superset/valkey-ca.pem")
+        monkeypatch.setenv("REDIS_GLOBAL_KEY_PREFIX", "superset:")
+        monkeypatch.setenv(
+            "MCP_REDIS_STORAGE_ENCRYPTION_KEY", "example-signing-key"
+        )
+        calls = []
+
+        class _StubRedisStore:
+            """Stand in for the real RedisStore, recording its constructor args."""
+
+            def __init__(self, **kwargs):  # noqa: DCO010
+                calls.append(kwargs)
+
+        stub_module = types.ModuleType("key_value.aio.stores.redis")
+        stub_module.RedisStore = _StubRedisStore
+        monkeypatch.setitem(
+            sys.modules, "key_value.aio.stores.redis", stub_module
+        )
+
+        storage = m._build_client_storage()
+
+        assert isinstance(storage, FernetEncryptionWrapper)
+        prefixed = storage.key_value
+        assert isinstance(prefixed, PrefixCollectionsWrapper)
+        assert prefixed.prefix == "superset:mcp"
+        assert isinstance(prefixed.key_value, _StubRedisStore)
+        assert calls == [
+            {
+                "host": "valkey-primary.example",
+                "port": 6380,
+                "db": m.REDIS_DB,
+                "username": "relation-7-1",
+                "password": "valkey-password",  # nosec B105
+                "ssl": True,
+                "ssl_ca_certs": "/etc/superset/valkey-ca.pem",
             }
         ]
 

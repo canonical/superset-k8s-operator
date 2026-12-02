@@ -855,7 +855,7 @@ def test_redis_relation_broken_blocks_without_deferring(ctx):
     state_out = ctx.run(ctx.on.relation_broken(redis), state_mid)
 
     assert state_out.unit_status == BlockedStatus(
-        "Required relations missing: Redis"
+        "Required relations missing: Redis or Valkey"
     )
     assert state_out.deferred == []
 
@@ -1007,7 +1007,7 @@ def test_every_missing_relation_is_reported_at_once(ctx):
     )
 
     assert state_out.unit_status == BlockedStatus(
-        "Required relations missing: PostgreSQL, Redis"
+        "Required relations missing: PostgreSQL, Redis or Valkey"
     )
 
 

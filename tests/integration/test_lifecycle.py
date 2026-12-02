@@ -193,7 +193,7 @@ def test_a_rescheduled_pod_recovers_on_its_own(
 @pytest.mark.parametrize(
     ("endpoint", "provider", "provider_endpoint", "missing"),
     [
-        ("redis", steps.REDIS_NAME, "redis", "Redis"),
+        ("redis", steps.REDIS_NAME, "redis", "Redis or Valkey"),
         ("postgresql_db", steps.POSTGRES_NAME, "database", "PostgreSQL"),
     ],
     ids=["redis", "postgresql"],

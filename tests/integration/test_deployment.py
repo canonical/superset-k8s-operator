@@ -28,7 +28,7 @@ def test_the_charm_names_the_relations_it_cannot_start_without(
 
     Given an empty model
     When the UI application is deployed with neither PostgreSQL nor Redis
-    Then it blocks naming both of them
+    Then it blocks naming both requirements
     """
     juju = bare_model
 
@@ -42,11 +42,11 @@ def test_the_charm_names_the_relations_it_cannot_start_without(
             juju, charm, charm_image, "app-gunicorn"
         )
 
-    with then("it blocks naming both of them"):
+    with then("it blocks naming both requirements"):
         steps.assert_blocked_with(
             juju,
             [steps.UI_NAME],
-            "Required relations missing: PostgreSQL, Redis",
+            "Required relations missing: PostgreSQL, Redis or Valkey",
         )
 
 

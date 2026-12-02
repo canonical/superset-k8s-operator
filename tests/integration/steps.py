@@ -55,6 +55,8 @@ REDIS_NAME = "redis-k8s"
 REDIS_CHANNEL = "latest/edge"
 REDIS_PORT = 6379
 REDIS_BROKER_DB = 4  # the Celery broker DB Superset puts its task queue on.
+VALKEY_NAME = "valkey"
+VALKEY_CHANNEL = "9/stable"
 
 TLS_NAME = "self-signed-certificates"
 TLS_CHANNEL = "1/stable"
@@ -424,6 +426,70 @@ def integrate_dependencies(juju: jubilant.Juju, app: str) -> None:
     """
     juju.integrate(f"{app}:postgresql_db", f"{POSTGRES_NAME}:database")
     juju.integrate(f"{app}:redis", f"{REDIS_NAME}:redis")
+
+
+def deploy_valkey(juju: jubilant.Juju) -> None:
+    """Deploy the Valkey that replaces Redis.
+
+    Args:
+        juju: Jubilant object.
+    """
+    juju.deploy(VALKEY_NAME, channel=VALKEY_CHANNEL, trust=True)
+    wait_for_active(juju, [VALKEY_NAME], timeout=DEPLOY_TIMEOUT)
+
+
+def run_async_query(
+    session: requests.Session, url: str, database_id: int, sql: str
+) -> list:
+    """Run a query in SQL Lab as an asynchronous Celery task.
+
+    The UI queues the query on the broker and a worker runs it, so the rows
+    come back only when the UI, the broker and a worker all work.
+
+    Args:
+        session: Authenticated Superset API session.
+        url: Superset base URL.
+        database_id: A database that allows asynchronous queries.
+        sql: The query.
+
+    Returns:
+        The rows of the result.
+    """
+    since = int(time.time() * 1000) - 1000
+    tab = f"async-{since}"
+    response = session.post(
+        f"{url}/api/v1/sqllab/execute/",
+        json={
+            "database_id": database_id,
+            "sql": sql,
+            "runAsync": True,
+            "client_id": str(since)[-10:],
+            "tab": tab,
+        },
+        timeout=60,
+    )
+    assert response.status_code == 202, response.text
+    query: dict = {}
+    deadline = time.time() + 5 * 60
+    while time.time() < deadline:
+        found = session.get(
+            f"{url}/api/v1/query/updated_since",
+            params={"q": f"(last_updated_ms:{since})"},
+            timeout=30,
+        ).json()["result"]
+        mine = [q for q in found if q.get("tab") == tab]
+        query = mine[-1] if mine else {}
+        if query.get("state") in ("success", "failed", "stopped"):
+            break
+        time.sleep(2)
+    assert query.get("state") == "success", f"async query ended as {query}"
+    results = session.get(
+        f"{url}/api/v1/sqllab/results/",
+        params={"q": f"(key:'{query['resultsKey']}')"},
+        timeout=30,
+    )
+    assert results.ok, results.text
+    return results.json()["data"]
 
 
 def deploy_superset(
