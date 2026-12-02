@@ -4,7 +4,7 @@ This folder contains a base [Terraform][Terraform] module for the `superset-k8s`
 
 The module uses the [Terraform Juju provider][Terraform Juju provider] to model the charm
 deployment onto any Kubernetes environment managed by Juju. It models one `superset-k8s`
-application only. Its dependencies (PostgreSQL, Redis, ingress, TLS, SSO, SMTP) are wired up by the
+application only. Its dependencies (PostgreSQL, Redis or Valkey, ingress, TLS, SSO, SMTP) are wired up by the
 higher-level [product module](../product).
 
 ## One deployment is three or four applications
@@ -54,7 +54,7 @@ assembles a different map per application from shared and per-role inputs.
 | --- | --- |
 | `application` | The full `juju_application` resource. |
 | `provides` | Map of provided endpoints (`grafana_dashboard`, `metrics_endpoint`), each `{ name, endpoint }`. |
-| `requires` | Map of required endpoints (`certificates`, `ingress`, `logging`, `oauth`, `postgresql_db`, `redis`, `smtp`, `trino_catalog`), in the same shape. |
+| `requires` | Map of required endpoints (`certificates`, `ingress`, `logging`, `oauth`, `postgresql_db`, `redis`, `smtp`, `trino_catalog`, `valkey`), in the same shape. |
 
 ## Using the `superset-k8s` base module in higher level modules
 

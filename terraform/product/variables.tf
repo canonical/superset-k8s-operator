@@ -115,24 +115,24 @@ variable "postgresql" {
   default = {}
 }
 
-variable "redis" {
-  description = "Configuration for the in-module Redis charm (used when redis_offer_url is empty)."
+variable "valkey" {
+  description = "Configuration for the in-module Valkey charm (used when valkey_offer_url is empty). It needs Juju 3.6.29 or later on the controller."
   type = object({
-    app_name           = optional(string, "redis-k8s")
-    channel            = optional(string, "latest/edge")
+    app_name           = optional(string, "valkey")
+    channel            = optional(string, "9/stable")
     revision           = optional(number)
-    base               = optional(string, "ubuntu@22.04")
+    base               = optional(string, "ubuntu@26.04")
     constraints        = optional(string, "arch=amd64")
     config             = optional(map(string), {})
     resources          = optional(map(string), {})
-    storage_directives = optional(map(string), { database = "10G" })
+    storage_directives = optional(map(string), {})
     units              = optional(number, 1)
   })
   default = {}
 }
 
-variable "redis_offer_url" {
-  description = "Offer URL for an external Redis `redis` endpoint. Leave empty to deploy Redis in-module."
+variable "valkey_offer_url" {
+  description = "Offer URL for an external Valkey `valkey-client` endpoint. Leave empty to deploy Valkey in-module."
   type        = string
   default     = ""
 }

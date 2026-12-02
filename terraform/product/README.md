@@ -2,7 +2,7 @@
 
 This folder contains a Terraform **product module** that deploys a full Superset solution into one
 Kubernetes model: the three `superset-k8s` applications that make one deployment (via the
-[charm module](../charm)), their mandatory dependencies (PostgreSQL and Redis), a Traefik ingress
+[charm module](../charm)), their mandatory dependencies (PostgreSQL and Valkey), a Traefik ingress
 with TLS from self-signed-certificates, the Juju secret the applications share, and optionally a
 fourth application for MCP, an IdP integrator for SSO, an SMTP relay for alerts and reports, and a
 Trino catalog offer.
@@ -66,9 +66,20 @@ keys; leave it alone otherwise.
 
 ## Dependencies: deploy or bring your own
 
-PostgreSQL and Redis are mandatory for Superset and are deployed in-module by default. Point
-`database_offer_url` or `redis_offer_url` at an existing offer to skip that deployment and consume
+PostgreSQL and Valkey are mandatory for Superset and are deployed in-module by default. Point
+`database_offer_url` or `valkey_offer_url` at an existing offer to skip that deployment and consume
 the offer instead. The two toggles are independent.
+
+An in-module Valkey gets a client certificate from self-signed-certificates, so the Superset
+applications reach it over TLS. Valkey needs Juju 3.6.29 or later on the controller.
+
+### Moving a deployment from Redis
+
+Earlier versions of this module deployed Redis. Applying this version to such a deployment removes
+Redis and relates Valkey in one run. The applications are down until Valkey has answered their
+relations, the caches start empty, and Celery tasks still queued in Redis are lost. If the apply
+relates Valkey before it removes Redis, the applications block with
+`Relate either Redis or Valkey, not both` until the removal, and then move to Valkey.
 
 ## Ingress and host-based routing
 
@@ -108,7 +119,7 @@ registers is `<ingress URL>/oauth-authorized/oidc`.
 ## MCP
 
 Set `superset_mcp` to deploy the `mcp` application. Like the UI, it uses the module's PostgreSQL,
-Redis, signing-keys secret and Traefik ingress, and once `external_hostname` is set it is served at
+Valkey, signing-keys secret and Traefik ingress, and once `external_hostname` is set it is served at
 `<model name>-<mcp app name>.example.com`. It is also related to the SMTP relay when one is
 configured; see [Alerts and reports](#alerts-and-reports). Set `external-url` in
 `superset_mcp.config` to the UI's URL, which mcp uses as the base for the URLs it generates.
@@ -168,7 +179,7 @@ the Traefik check times out.
 This product module is composed entirely of charm modules; it declares no `juju_application` of its
 own.
 
-- **main.tf** - composes the Superset applications, PostgreSQL, Redis, Traefik, TLS and the optional
+- **main.tf** - composes the Superset applications, PostgreSQL, Valkey, Traefik, TLS and the optional
   SSO and SMTP charm modules; creates the signing-keys secret and every integration.
 - **variables.tf** - model UUID, per-charm configuration objects, offer-URL toggles, secret
   overrides and `external_hostname`.
@@ -176,14 +187,14 @@ own.
   Traefik routing config.
 - **outputs.tf** - `models`, `metadata`, `offers`.
 - **terraform.tf** - Terraform and provider version constraints.
-- **modules/{redis-k8s,oauth-external-idp-integrator,smtp-integrator}** - local charm modules for
-  the charms that have no usable upstream Terraform module. `redis-k8s` publishes none;
-  `oauth-external-idp-integrator` has no repository of its own; `smtp-integrator` publishes one that
-  pins `juju ~> 1.0`, which cannot resolve alongside the `~> 2.0` this repo declares. Swap each
-  `source` to the official module once that changes.
+- **modules/{oauth-external-idp-integrator,smtp-integrator}** - local charm modules for the charms
+  that have no usable upstream Terraform module. `oauth-external-idp-integrator` has no repository
+  of its own; `smtp-integrator` publishes one that pins `juju ~> 1.0`, which cannot resolve
+  alongside the `~> 2.0` this repo declares. Swap each `source` to the official module once that
+  changes.
 
-PostgreSQL, Traefik and self-signed-certificates come from their upstream modules, pinned by tag or
-commit.
+PostgreSQL, Valkey, Traefik and self-signed-certificates come from their upstream modules, pinned by
+tag or commit.
 
 ## Example
 

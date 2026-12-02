@@ -6,7 +6,7 @@ locals {
 
   # Deploy each mandatory dependency in-module unless an external offer is supplied for it.
   deploy_postgresql = var.database_offer_url == ""
-  deploy_redis      = var.redis_offer_url == ""
+  deploy_valkey     = var.valkey_offer_url == ""
 
   enable_sso     = nonsensitive(var.oauth_external_idp_integrator_config != null)
   enable_smtp    = nonsensitive(var.smtp_integrator_config != null)

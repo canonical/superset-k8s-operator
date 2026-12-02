@@ -30,6 +30,7 @@ run "basic_deploy" {
       output.requires["postgresql_db"].name == "superset-k8s",
       output.requires["postgresql_db"].endpoint == "postgresql_db",
       output.requires["redis"].endpoint == "redis",
+      output.requires["valkey"].endpoint == "valkey",
       output.requires["ingress"].endpoint == "ingress",
       output.requires["oauth"].endpoint == "oauth",
       output.requires["smtp"].endpoint == "smtp",
