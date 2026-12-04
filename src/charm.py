@@ -187,15 +187,25 @@ class SupersetK8SCharm(TypedCharmBase[CharmConfig]):
         )
 
         # Prometheus
+        function = self.model.config.get("charm-function")
         targets = metrics_targets(
-            self.model.config.get("charm-function"),
+            function,
             celery_exporter=self._advertises_celery_exporter(),
         )
         if targets:
+            # Every function publishes the same alert rules, so
+            # `WorkersDown` finds a worker's targets by this label.
+            labels = {"charm_function": function}
             self._prometheus_scraping = MetricsEndpointProvider(
                 self,
                 relation_name="metrics-endpoint",
-                jobs=[{"static_configs": [{"targets": targets}]}],
+                jobs=[
+                    {
+                        "static_configs": [
+                            {"targets": targets, "labels": labels}
+                        ]
+                    }
+                ],
                 refresh_event=[
                     self.on.config_changed,
                     self.on[VALKEY_RELATION_NAME].relation_created,

@@ -4,6 +4,7 @@
 """Unit tests for the metrics each charm function exports."""
 
 import dataclasses
+import json
 
 from ops.testing import Relation, TCPPort, UDPPort
 
@@ -72,6 +73,24 @@ def test_a_beat_scheduler_advertises_no_scrape_target(ctx):
     state_out = ctx.run(ctx.on.relation_changed(relation), state_in)
 
     assert state_out.get_relation(relation.id).local_app_data == {}
+
+
+def test_a_scrape_target_carries_its_charm_function(ctx):
+    """`WorkersDown` finds a worker's targets by the `charm_function` label."""
+    relation = Relation("metrics-endpoint")
+    state_in = build_state(
+        config={"charm-function": "worker"}, extra_relations=(relation,)
+    )
+
+    state_out = ctx.run(ctx.on.config_changed(), state_in)
+
+    jobs = json.loads(
+        state_out.get_relation(relation.id).local_app_data["scrape_jobs"]
+    )
+    assert jobs
+    for job in jobs:
+        for static_config in job["static_configs"]:
+            assert static_config["labels"] == {"charm_function": "worker"}
 
 
 def test_each_function_opens_the_ports_it_serves_on(ctx):

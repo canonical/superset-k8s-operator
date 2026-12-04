@@ -9,7 +9,11 @@ groups:
 
   rules:
     - alert: SupersetDown
-      expr: 'sum(rate(superset_welcome[2m])) == 0'
+      # Superset counts every `/health` request as superset_health, and the
+      # pebble check of each UI unit requests it every 10 seconds. The
+      # counter has no series before the first request, so the last term
+      # fires while a UI exporter is up and no UI unit has answered one.
+      expr: 'sum(rate(superset_health[2m])) == 0 or (absent(superset_health) and on() up{charm_function="app-gunicorn"} == 1)'
       for: 2m
       labels:
         severity: critical
@@ -18,7 +22,7 @@ groups:
         description: "All Superset instances are down\n  VALUE = {{ $value }}\n  LABELS = {{ $labels }}"
         
     - alert: SupersetHalfOrMoreDown
-      expr: '(sum(rate(superset_welcome[2m])) / clamp_min(count(superset_welcome) * max(rate(superset_welcome[2m])), 1/1000)) <= 0.5'
+      expr: '(sum(rate(superset_health[2m])) / clamp_min(count(superset_health) * max(rate(superset_health[2m])), 1/1000)) <= 0.5'
       for: 2m
       labels:
         severity: high
@@ -29,8 +33,10 @@ groups:
     - alert: WorkersDown
       # celery-exporter reports celery_worker_up, but it does not run
       # against Valkey, so the workers' own heartbeat counter is the
-      # other signal.
-      expr: 'sum(max(celery_worker_up) by (hostname)) == 0 or sum(rate(superset_celery_worker_heartbeat[2m])) == 0'
+      # other signal. The counter has no series before a worker's first
+      # heartbeat, so the last term fires while a worker's exporter is up
+      # and no worker has sent one.
+      expr: 'sum(max(celery_worker_up) by (hostname)) == 0 or sum(rate(superset_celery_worker_heartbeat[2m])) == 0 or (absent(superset_celery_worker_heartbeat) and on() up{charm_function="worker"} == 1)'
       for: 2m
       labels:
         severity: critical
