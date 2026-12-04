@@ -33,7 +33,7 @@ LEGACY_SECRET_KEY_BASELINES = frozenset({"5/stable"})
 # Baselines that lack endpoints that the charm declares. Juju 4.0.16 and
 # earlier refuse this refresh (juju/juju#23819); drop this when CI runs
 # 4.0.17 or later.
-FEWER_ENDPOINTS_BASELINES = frozenset({"5/stable"})
+MISSING_ENDPOINTS_BASELINES = frozenset({"5/stable"})
 JUJU_REFRESH_FIXED = (4, 0, 17)
 
 
@@ -95,13 +95,13 @@ def a_published_deployment(request: pytest.FixtureRequest):
 
     channel = request.param
     version = jubilant.Juju().version()
-    if channel in FEWER_ENDPOINTS_BASELINES and version.major == 4:
+    if channel in MISSING_ENDPOINTS_BASELINES and version.major == 4:
         if version.tuple < JUJU_REFRESH_FIXED:
             pytest.xfail(f"Juju {version} cannot refresh onto new endpoints")
         else:
             logger.warning(
                 "Juju %s refreshes onto new endpoints; the "
-                "FEWER_ENDPOINTS_BASELINES workaround may be removed",
+                "MISSING_ENDPOINTS_BASELINES workaround may be removed",
                 version,
             )
 
