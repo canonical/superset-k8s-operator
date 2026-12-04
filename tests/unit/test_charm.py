@@ -30,6 +30,9 @@ from tests.unit.helpers import (
     SERVER_PORT,
     TRINO_CREDENTIALS,
     TRINO_CREDENTIALS_NEW,
+    VALKEY_HOST,
+    VALKEY_PASSWORD,
+    VALKEY_USERNAME,
     build_state,
     ingress_relation,
     oauth_relation,
@@ -47,8 +50,13 @@ WANT_ENVIRONMENT = {
     "SUPERSET_SECRET_KEY": SECRET_KEY,
     "CHARM_FUNCTION": "app-gunicorn",
     "SQL_ALCHEMY_URI": "postgresql://postgres_user:admin@myhost:5432/superset",
-    "REDIS_HOST": "redis-host",
-    "REDIS_PORT": 6379,
+    "REDIS_HOST": VALKEY_HOST,
+    "REDIS_PORT": "6379",
+    "REDIS_USERNAME": VALKEY_USERNAME,
+    "REDIS_PASSWORD": VALKEY_PASSWORD,
+    "REDIS_GLOBAL_KEY_PREFIX": "superset:",
+    "CELERY_REMOTE_CONTROL": "false",
+    "CELERY_WORKER_WITHOUT_GOSSIP": "1",
     "REDIS_TIMEOUT": 300,
     "SQLALCHEMY_POOL_SIZE": 5,
     "SQLALCHEMY_POOL_TIMEOUT": 300,
@@ -843,16 +851,16 @@ def test_database_relation_broken_blocks_without_deferring(ctx):
     assert state_out.deferred == []
 
 
-def test_redis_relation_broken_blocks_without_deferring(ctx):
-    """Losing Redis blocks immediately and defers nothing."""
+def test_valkey_relation_broken_blocks_without_deferring(ctx):
+    """Losing Valkey blocks immediately and defers nothing."""
     state_mid = ctx.run(ctx.on.config_changed(), build_state())
-    redis = [
+    valkey = [
         relation
         for relation in state_mid.relations
-        if relation.endpoint == "redis"
+        if relation.endpoint == "valkey"
     ][0]
 
-    state_out = ctx.run(ctx.on.relation_broken(redis), state_mid)
+    state_out = ctx.run(ctx.on.relation_broken(valkey), state_mid)
 
     assert state_out.unit_status == BlockedStatus(
         "Required relations missing: Redis or Valkey"
@@ -970,20 +978,6 @@ def test_unready_database_relation_waits_rather_than_blocks(ctx):
     )
 
 
-def test_unready_redis_relation_waits_rather_than_blocks(ctx):
-    """A related Redis that has not published data yet is a wait."""
-    state_in = build_state()
-
-    with mock.patch(
-        "charm.Redis.get_redis_relation_data", return_value=(None, None)
-    ):
-        state_out = ctx.run(ctx.on.config_changed(), state_in)
-
-    assert state_out.unit_status == WaitingStatus(
-        "Waiting for relation data: Redis"
-    )
-
-
 def test_missing_relation_still_blocks(ctx):
     """A relation that was never made needs an operator, so it blocks."""
     state_out = ctx.run(
@@ -1003,7 +997,7 @@ def test_every_missing_relation_is_reported_at_once(ctx):
     """
     state_out = ctx.run(
         ctx.on.config_changed(),
-        build_state(with_database=False, with_redis=False),
+        build_state(with_database=False, cache=None),
     )
 
     assert state_out.unit_status == BlockedStatus(

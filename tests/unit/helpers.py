@@ -28,6 +28,7 @@ SIGNING_KEYS = {
 CA_PEM = (
     "-----BEGIN CERTIFICATE-----\nMIIBexample\n-----END CERTIFICATE-----\n"
 )
+REDIS_HOST = "redis-k8s-0.redis-k8s-endpoints"
 VALKEY_HOST = "valkey-primary.superset-model.svc.cluster.local"
 VALKEY_USERNAME = "relation-7"
 VALKEY_PASSWORD = "valkey-password"  # nosec B105
@@ -80,6 +81,21 @@ def database_provider_databag():
         "username": "postgres_user",  # nosec B105
         "password": "admin",  # nosec B105
     }
+
+
+def redis_relation(*, ready=True):
+    """Build a Redis relation as `redis-k8s` answers it.
+
+    Args:
+        ready: whether Redis has published its address.
+
+    Returns:
+        A Scenario `Relation`.
+    """
+    unit_data = {"hostname": REDIS_HOST, "port": "6379"} if ready else {}
+    return Relation(
+        "redis", remote_app_name="redis-k8s", remote_units_data={0: unit_data}
+    )
 
 
 def valkey_relation(
@@ -168,7 +184,7 @@ def build_state(
     extra_relations=(),
     secrets=(),
     with_database=True,
-    with_redis=True,
+    cache="valkey",
     signing_keys=None,
 ):
     """Build the input `State` for a healthy Superset UI application.
@@ -180,7 +196,8 @@ def build_state(
         extra_relations: additional relations to include in the state.
         secrets: secrets to include in the state.
         with_database: whether to include the PostgreSQL relation.
-        with_redis: whether to include the Redis relation.
+        cache: the cache and broker relation to include: "valkey", "redis",
+            or None for neither.
         signing_keys: the signing keys secret to use, or None for a valid
             one built by `signing_keys_secret`.
 
@@ -196,14 +213,12 @@ def build_state(
                 remote_app_data=database_provider_databag(),
             )
         )
-    if with_redis:
-        relations.add(
-            Relation(
-                "redis",
-                remote_app_name="redis-k8s",
-                remote_units_data={0: {}},
-            )
-        )
+    cache_secrets = ()
+    if cache == "valkey":
+        valkey, cache_secrets = valkey_relation()
+        relations.add(valkey)
+    elif cache == "redis":
+        relations.add(redis_relation())
     relations.update(extra_relations)
 
     keys_secret = (
@@ -219,7 +234,7 @@ def build_state(
         config=base_config,
         containers={container or superset_container()},
         relations=relations,
-        secrets=set(secrets) | {keys_secret},
+        secrets=set(secrets) | set(cache_secrets) | {keys_secret},
     )
 
 

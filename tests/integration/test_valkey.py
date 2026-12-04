@@ -2,11 +2,12 @@
 # Copyright 2026 Canonical Ltd.
 # See LICENSE file for licensing details.
 
-"""Feature: running a Superset deployment on Valkey.
+"""Feature: Superset on Valkey, its cache and broker.
 
-A deployment uses either Redis or Valkey. An operator removes Redis and
-relates Valkey, and the applications are down until Valkey has answered.
-Credentials that Valkey changes later reach every application by itself.
+A deployment uses either Valkey or Redis. One that runs on Redis moves by
+removing Redis and relating Valkey, and the applications are down until
+Valkey has answered. Credentials that Valkey changes later reach every
+application by itself.
 """
 
 import logging
@@ -59,15 +60,33 @@ def _assert_async_query_runs(juju: jubilant.Juju, database_id: int) -> None:
     assert steps.run_async_query(session, url, database_id, QUERY) == ANSWER
 
 
-def _on_valkey(juju: jubilant.Juju) -> None:
-    """Move every application that is still on Redis to Valkey.
+def _on_redis(juju: jubilant.Juju) -> None:
+    """Move every application that is on Valkey to Redis.
 
     Args:
         juju: Jubilant object.
     """
-    status = juju.status()
-    if steps.VALKEY_NAME not in status.apps:
-        steps.deploy_valkey(juju)
+    if steps.REDIS_NAME not in juju.status().apps:
+        steps.deploy_redis(juju)
+    for app in steps.SUPERSET_APPS:
+        relations = juju.status().apps[app].relations
+        if "valkey" in relations:
+            steps.remove_relation(
+                juju, app, "valkey", steps.VALKEY_NAME, "valkey-client"
+            )
+        if "redis" not in relations:
+            juju.integrate(f"{app}:redis", f"{steps.REDIS_NAME}:redis")
+    steps.wait_for_active(
+        juju, list(steps.SUPERSET_APPS), timeout=steps.SETTLE_TIMEOUT
+    )
+
+
+def _on_valkey(juju: jubilant.Juju) -> None:
+    """Move every application that is on Redis to Valkey.
+
+    Args:
+        juju: Jubilant object.
+    """
     for app in steps.SUPERSET_APPS:
         relations = juju.status().apps[app].relations
         if "redis" in relations:
@@ -117,12 +136,11 @@ def test_a_redis_deployment_moves_to_valkey(
     apps = list(steps.SUPERSET_APPS)
 
     with given("a Superset deployment on Redis that runs async queries"):
-        steps.wait_for_active(juju, apps)
+        _on_redis(juju)
         database_id = _async_database(juju, "superset-metadata-async")
         _assert_async_query_runs(juju, database_id)
 
     with when("Valkey is related to the UI while Redis still is"):
-        steps.deploy_valkey(juju)
         juju.integrate(
             f"{steps.UI_NAME}:valkey", f"{steps.VALKEY_NAME}:valkey-client"
         )

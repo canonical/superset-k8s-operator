@@ -27,7 +27,7 @@ def test_the_charm_names_the_relations_it_cannot_start_without(
     """Scenario: a deployment is missing both of its required relations.
 
     Given an empty model
-    When the UI application is deployed with neither PostgreSQL nor Redis
+    When the UI application is deployed with neither PostgreSQL nor Valkey
     Then it blocks naming both requirements
     """
     juju = bare_model
@@ -36,7 +36,7 @@ def test_the_charm_names_the_relations_it_cannot_start_without(
         assert not juju.status().apps
 
     with when(
-        "the UI application is deployed with neither PostgreSQL nor Redis"
+        "the UI application is deployed with neither PostgreSQL nor Valkey"
     ):
         steps.deploy_superset_application(
             juju, charm, charm_image, "app-gunicorn"
@@ -123,21 +123,21 @@ def test_a_complete_deployment_becomes_active(
 ):
     """Scenario: the UI, the worker and the beat scheduler all come up.
 
-    Given a complete Superset deployment with PostgreSQL and Redis
+    Given a complete Superset deployment with PostgreSQL and Valkey
     Then every one of its three applications is active
-    And the worker answers on the Celery broker
+    And the worker's Celery daemon is running
     """
     juju = superset_deployment
 
-    with given("a complete Superset deployment with PostgreSQL and Redis"):
+    with given("a complete Superset deployment with PostgreSQL and Valkey"):
         pass
 
     with then("every one of its three applications is active"):
         steps.assert_active(juju, steps.SUPERSET_APPS)
 
-    with and_("the worker answers on the Celery broker"):
+    with and_("the worker's Celery daemon is running"):
         workers = steps.wait_for_celery_workers(juju, 1)
-        logger.info("Celery workers on the broker: %s", list(workers))
+        logger.info("Running Celery workers: %s", list(workers))
 
 
 def test_the_ui_serves_its_login_page(superset_deployment: jubilant.Juju):

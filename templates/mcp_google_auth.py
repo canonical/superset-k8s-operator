@@ -34,8 +34,8 @@ it.
 
 The proxy keeps the clients it registers and the tokens it mints in
 whatever `client_storage` it is given. `build_google_mcp_auth_factory()`
-wires in `_build_client_storage()`'s Redis-backed store, built from the
-same redis relation every charm-function already requires. That makes
+wires in `_build_client_storage()`'s store on the Valkey or Redis server
+that every charm-function already requires. That makes
 registrations and tokens visible to every unit, not just the one that
 handled the original registration.
 
@@ -97,7 +97,7 @@ GOOGLE_TOKENINFO_TIMEOUT = 10
 ADVERTISED_SCOPES = ["openid", "profile", "email"]
 
 # templates/superset_config.py's own caches already claim DBs 0-6 on this
-# same Redis. Leaving a gap to 14 instead of taking 7 outright, so a
+# same server. Leaving a gap to 14 instead of taking 7 outright, so a
 # future Superset release adding its own cache doesn't collide with this.
 REDIS_DB = 14
 

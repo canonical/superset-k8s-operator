@@ -208,7 +208,7 @@ class TestGoogleAuthProxy:
 class TestBuildClientStorage:
     """Tests for the OAuth proxy's durable, encrypted client_storage backend."""
 
-    def test_none_without_a_redis_relation(self, monkeypatch):
+    def test_none_without_a_cache_relation(self, monkeypatch):
         """No relation yet must fall back to the proxy's own default store."""
         monkeypatch.delenv("REDIS_HOST", raising=False)
         monkeypatch.delenv("REDIS_PORT", raising=False)
@@ -219,7 +219,7 @@ class TestBuildClientStorage:
         assert m._build_client_storage() is None
 
     def test_none_without_an_encryption_key(self, monkeypatch):
-        """A relation with no key yet must never write unencrypted to Redis."""
+        """A relation with no key yet must never write unencrypted to the cache."""
         monkeypatch.setenv("REDIS_HOST", "redis.example")
         monkeypatch.setenv("REDIS_PORT", "6379")
         monkeypatch.delenv("MCP_REDIS_STORAGE_ENCRYPTION_KEY", raising=False)
@@ -388,7 +388,7 @@ class TestBuildGoogleMcpAuthFactory:
 
         assert factory(None).client_registration_options.enabled is False
 
-    def test_passes_the_redis_backed_storage_through(
+    def test_passes_the_cache_backed_storage_through(
         self, oauth_env, monkeypatch
     ):
         """The factory must actually hand its storage decision to the proxy.

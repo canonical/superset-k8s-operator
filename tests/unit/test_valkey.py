@@ -5,7 +5,6 @@
 
 import dataclasses
 import hashlib
-from unittest import mock
 
 import pytest
 from ops import ActiveStatus, BlockedStatus, WaitingStatus
@@ -33,26 +32,8 @@ CHARM_FUNCTIONS = {
 }
 
 
-@pytest.fixture
-def without_redis(ctx):
-    """Make the Redis relation read as absent, as it does when unrelated.
-
-    It patches inside the `ctx` fixture, which reports Redis data always.
-
-    Args:
-        ctx: the Scenario context, whose own patch this one overrides.
-
-    Yields:
-        Nothing; the patch lasts for the test.
-    """
-    with mock.patch(
-        "charm.Redis.get_redis_relation_data", return_value=(None, None)
-    ):
-        yield
-
-
 def valkey_state(valkey, *, extra_relations=(), **kwargs):
-    """Build a state related to Valkey and not to Redis.
+    """Build a state related to one given Valkey relation.
 
     Args:
         valkey: the relation and secrets from `valkey_relation`.
@@ -64,7 +45,7 @@ def valkey_state(valkey, *, extra_relations=(), **kwargs):
     """
     relation, secrets = valkey
     return build_state(
-        with_redis=False,
+        cache=None,
         extra_relations=(relation, *extra_relations),
         secrets=secrets,
         **kwargs,
@@ -92,7 +73,7 @@ def rotate(state, secret, content):
 def test_the_relation_requests_the_superset_key_pattern(ctx):
     """Every application of a deployment asks for the same key pattern."""
     relation, _ = valkey_relation(ready=False)
-    state_in = build_state(extra_relations=(relation,))
+    state_in = build_state(cache=None, extra_relations=(relation,))
 
     state_out = ctx.run(ctx.on.relation_created(relation), state_in)
 
@@ -102,7 +83,6 @@ def test_the_relation_requests_the_superset_key_pattern(ctx):
     )
 
 
-@pytest.mark.usefixtures("without_redis")
 def test_valkey_alone_runs_the_workload(ctx):
     """Valkey without TLS satisfies the cache and broker requirement."""
     state_out = ctx.run(
@@ -127,7 +107,7 @@ def test_redis_and_valkey_together_block(ctx):
     The workload is left as it was, so a deployment that had Redis keeps
     running on it until the operator removes one of the two.
     """
-    on_redis = ctx.run(ctx.on.config_changed(), build_state())
+    on_redis = ctx.run(ctx.on.config_changed(), build_state(cache="redis"))
     relation, secrets = valkey_relation()
 
     both = ctx.run(
@@ -145,7 +125,6 @@ def test_redis_and_valkey_together_block(ctx):
     assert superset_environment(both) == superset_environment(on_redis)
 
 
-@pytest.mark.usefixtures("without_redis")
 def test_an_unready_valkey_alone_waits(ctx):
     """A Valkey that has not answered yet is a wait, not a block."""
     state_in = valkey_state(valkey_relation(ready=False))
@@ -157,11 +136,10 @@ def test_an_unready_valkey_alone_waits(ctx):
     )
 
 
-@pytest.mark.usefixtures("without_redis")
 def test_valkey_secrets_that_cannot_be_read_yet_wait(ctx):
     """A secret that Valkey has not granted yet is a wait, not an error."""
     relation, _ = valkey_relation()
-    state_in = build_state(with_redis=False, extra_relations=(relation,))
+    state_in = build_state(cache=None, extra_relations=(relation,))
 
     state_out = ctx.run(ctx.on.config_changed(), state_in)
 
@@ -172,7 +150,6 @@ def test_valkey_secrets_that_cannot_be_read_yet_wait(ctx):
     assert "superset" not in container.plan.to_dict().get("services", {})
 
 
-@pytest.mark.usefixtures("without_redis")
 def test_a_failed_secret_read_leaves_the_workload_running(ctx):
     """A running workload keeps its plan while the secrets cannot be read."""
     valkey = valkey_relation()
@@ -195,7 +172,6 @@ def test_a_failed_secret_read_leaves_the_workload_running(ctx):
     assert container.services["superset"].is_running()
 
 
-@pytest.mark.usefixtures("without_redis")
 def test_a_tls_valkey_gets_its_ca_from_a_file(ctx):
     """The published CA is written where the clients read it from.
 
@@ -219,7 +195,6 @@ def test_a_tls_valkey_gets_its_ca_from_a_file(ctx):
     assert pushed.read_text() == CA_PEM
 
 
-@pytest.mark.usefixtures("without_redis")
 def test_a_tls_valkey_without_a_ca_uses_the_system_trust_store(ctx):
     """TLS without a published CA verifies against the trust store."""
     state_in = valkey_state(valkey_relation(tls=True, tls_ca=None))
@@ -231,7 +206,6 @@ def test_a_tls_valkey_without_a_ca_uses_the_system_trust_store(ctx):
     assert "REDIS_TLS_CA_FILE" not in environment
 
 
-@pytest.mark.usefixtures("without_redis")
 @pytest.mark.parametrize("function", CHARM_FUNCTIONS)
 def test_a_rotated_password_reaches_every_function(ctx, function):
     """A new password in Valkey's user secret replans the workload onto it.
@@ -264,7 +238,6 @@ def test_a_rotated_password_reaches_every_function(ctx, function):
     assert container.services["superset"].is_running()
 
 
-@pytest.mark.usefixtures("without_redis")
 def test_a_rotated_ca_reaches_the_workload(ctx):
     """A new CA in Valkey's TLS secret is written and restarts the workload."""
     valkey = valkey_relation(tls=True)
@@ -285,7 +258,6 @@ def test_a_rotated_ca_reaches_the_workload(ctx):
     assert pushed.read_text() == ROTATED_CA_PEM
 
 
-@pytest.mark.usefixtures("without_redis")
 def test_a_valkey_worker_runs_no_celery_exporter(ctx):
     """celery-exporter cannot subscribe to the events on Valkey.
 
@@ -323,24 +295,21 @@ def test_a_worker_that_moves_to_valkey_stops_its_celery_exporter(ctx):
     """
     on_redis = ctx.run(
         ctx.on.config_changed(),
-        build_state(config={"charm-function": "worker"}),
+        build_state(config={"charm-function": "worker"}, cache="redis"),
     )
     container = on_redis.get_container("superset")
     assert container.services["celery-exporter"].is_running()
 
     relation, secrets = valkey_relation()
     without_redis = {r for r in on_redis.relations if r.endpoint != "redis"}
-    with mock.patch(
-        "charm.Redis.get_redis_relation_data", return_value=(None, None)
-    ):
-        on_valkey = ctx.run(
-            ctx.on.relation_changed(relation),
-            dataclasses.replace(
-                on_redis,
-                relations={*without_redis, relation},
-                secrets={*on_redis.secrets, *secrets},
-            ),
-        )
+    on_valkey = ctx.run(
+        ctx.on.relation_changed(relation),
+        dataclasses.replace(
+            on_redis,
+            relations={*without_redis, relation},
+            secrets={*on_redis.secrets, *secrets},
+        ),
+    )
 
     container = on_valkey.get_container("superset")
     services = container.plan.to_dict()["services"]

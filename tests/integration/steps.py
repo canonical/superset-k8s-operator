@@ -23,7 +23,6 @@ from urllib.parse import urlparse
 import jubilant
 import requests
 import yaml
-from celery import Celery
 
 from superset_api import PlainHttpCookieJar
 
@@ -53,10 +52,13 @@ POSTGRES_NAME = "postgresql-k8s"
 POSTGRES_CHANNEL = "14/stable"
 REDIS_NAME = "redis-k8s"
 REDIS_CHANNEL = "latest/edge"
-REDIS_PORT = 6379
-REDIS_BROKER_DB = 4  # the Celery broker DB Superset puts its task queue on.
 VALKEY_NAME = "valkey"
 VALKEY_CHANNEL = "9/stable"
+METRICS_PORT = 9102
+# The counter the charm's config increments on every Celery worker heartbeat,
+# which Celery sends every two seconds.
+WORKER_HEARTBEAT_METRIC = "superset_celery_worker_heartbeat"
+HEARTBEAT_WINDOW = 6
 
 TLS_NAME = "self-signed-certificates"
 TLS_CHANNEL = "1/stable"
@@ -360,14 +362,14 @@ def add_signing_keys_secret(juju: jubilant.Juju) -> str:
 
 
 def deploy_dependencies(juju: jubilant.Juju) -> None:
-    """Deploy the PostgreSQL and Redis the charm cannot start without.
+    """Deploy the PostgreSQL and Valkey the charm cannot start without.
 
     Args:
         juju: Jubilant object.
     """
     juju.deploy(POSTGRES_NAME, channel=POSTGRES_CHANNEL, trust=True)
-    juju.deploy(REDIS_NAME, channel=REDIS_CHANNEL, trust=True)
-    wait_for_active(juju, [POSTGRES_NAME, REDIS_NAME], timeout=DEPLOY_TIMEOUT)
+    juju.deploy(VALKEY_NAME, channel=VALKEY_CHANNEL, trust=True)
+    wait_for_active(juju, [POSTGRES_NAME, VALKEY_NAME], timeout=DEPLOY_TIMEOUT)
 
 
 def deploy_superset_application(
@@ -418,24 +420,24 @@ def deploy_superset_application(
 
 
 def integrate_dependencies(juju: jubilant.Juju, app: str) -> None:
-    """Integrate an application with PostgreSQL and Redis.
+    """Integrate an application with PostgreSQL and Valkey.
 
     Args:
         juju: Jubilant object.
         app: Application name.
     """
     juju.integrate(f"{app}:postgresql_db", f"{POSTGRES_NAME}:database")
-    juju.integrate(f"{app}:redis", f"{REDIS_NAME}:redis")
+    juju.integrate(f"{app}:valkey", f"{VALKEY_NAME}:valkey-client")
 
 
-def deploy_valkey(juju: jubilant.Juju) -> None:
-    """Deploy the Valkey that replaces Redis.
+def deploy_redis(juju: jubilant.Juju) -> None:
+    """Deploy the Redis that the charm also accepts in place of Valkey.
 
     Args:
         juju: Jubilant object.
     """
-    juju.deploy(VALKEY_NAME, channel=VALKEY_CHANNEL, trust=True)
-    wait_for_active(juju, [VALKEY_NAME], timeout=DEPLOY_TIMEOUT)
+    juju.deploy(REDIS_NAME, channel=REDIS_CHANNEL, trust=True)
+    wait_for_active(juju, [REDIS_NAME], timeout=DEPLOY_TIMEOUT)
 
 
 def run_async_query(
@@ -1207,63 +1209,82 @@ def create_metadata_backed_chart(
     return database_id, dataset_id, chart_id
 
 
-def celery_app(juju: jubilant.Juju) -> Celery:
-    """Return a Celery client bound to the deployment's broker.
+def _worker_heartbeats(juju: jubilant.Juju) -> dict[str, float]:
+    """Read each worker unit's Celery heartbeat counter.
 
     Args:
         juju: Jubilant object.
 
     Returns:
-        A Celery application pointed at the Redis broker Superset uses.
+        Mapping of worker unit name to its counter, for the units that
+        serve one.
     """
-    status = juju.status()
-    redis_address = status.apps[REDIS_NAME].units[f"{REDIS_NAME}/0"].address
-    return Celery(
-        "superset",
-        broker=f"redis://{redis_address}:{REDIS_PORT}/{REDIS_BROKER_DB}",
-    )
+    beats = {}
+    for name, unit in juju.status().apps[WORKER_NAME].units.items():
+        try:
+            metrics = requests.get(
+                f"http://{unit.address}:{METRICS_PORT}/metrics", timeout=10
+            ).text
+        except requests.RequestException:
+            continue
+        for line in metrics.splitlines():
+            if line.startswith(f"{WORKER_HEARTBEAT_METRIC} "):
+                beats[name] = float(line.split()[1])
+    return beats
 
 
-def celery_workers(juju: jubilant.Juju) -> dict:
-    """Return the workers that answer a control ping on the broker.
+def celery_workers(juju: jubilant.Juju) -> dict[str, float]:
+    """Return the worker units whose Celery daemon is running.
+
+    Celery starts a worker's heart once it has connected to the broker, and
+    the charm's config counts each heartbeat in statsd. The exporter keeps
+    the counter across workload restarts, so a unit counts only when its
+    counter grows between two reads.
 
     Args:
         juju: Jubilant object.
 
     Returns:
-        Mapping of worker hostname to its ping reply, empty when none answer.
+        Mapping of worker unit name to its latest heartbeat count.
     """
-    return celery_app(juju).control.inspect(timeout=10).ping() or {}
+    first = _worker_heartbeats(juju)
+    time.sleep(HEARTBEAT_WINDOW)
+    second = _worker_heartbeats(juju)
+    return {
+        unit: count
+        for unit, count in second.items()
+        if unit in first and count > first[unit]
+    }
 
 
 def wait_for_celery_workers(
     juju: jubilant.Juju, count: int, *, timeout: float = 10 * 60
-) -> dict:
-    """Wait until an exact number of Celery workers answer on the broker.
+) -> dict[str, float]:
+    """Wait until an exact number of Celery workers are running.
 
     The wait is performed by `poll_until`, which fails the scenario if the
     count is never reached.
 
     Args:
         juju: Jubilant object.
-        count: The number of workers expected to answer.
+        count: The number of workers expected to run.
         timeout: Maximum seconds to wait.
 
     Returns:
-        The workers that answered.
+        The running workers and their heartbeat counts.
     """
-    workers: dict = {}
+    workers: dict[str, float] = {}
 
-    def _answered() -> bool:
-        """Return True once the expected number of workers answer."""
+    def _running() -> bool:
+        """Return True once the expected number of workers run."""
         nonlocal workers
         workers = celery_workers(juju)
         return len(workers) == count
 
     poll_until(
         juju,
-        _answered,
-        f"expected {count} Celery workers on the broker, got {workers}",
+        _running,
+        f"expected {count} running Celery workers, got {workers}",
         timeout=timeout,
     )
     return workers

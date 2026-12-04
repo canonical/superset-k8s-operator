@@ -193,10 +193,10 @@ def test_a_rescheduled_pod_recovers_on_its_own(
 @pytest.mark.parametrize(
     ("endpoint", "provider", "provider_endpoint", "missing"),
     [
-        ("redis", steps.REDIS_NAME, "redis", "Redis or Valkey"),
+        ("valkey", steps.VALKEY_NAME, "valkey-client", "Redis or Valkey"),
         ("postgresql_db", steps.POSTGRES_NAME, "database", "PostgreSQL"),
     ],
-    ids=["redis", "postgresql"],
+    ids=["valkey", "postgresql"],
 )
 def test_a_required_relation_blocks_when_removed_and_recovers(
     superset_deployment: jubilant.Juju,

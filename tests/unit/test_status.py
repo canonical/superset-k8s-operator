@@ -185,7 +185,7 @@ def test_status_is_reported_on_an_event_with_no_handler(ctx, probe):
     It is collected at the end of every dispatch from what the model says,
     so an event the charm does not observe at all still reports the truth.
     """
-    state_in = build_state(with_database=False, with_redis=False)
+    state_in = build_state(with_database=False, cache=None)
 
     state_out = ctx.run(ctx.on.install(), state_in)
 
