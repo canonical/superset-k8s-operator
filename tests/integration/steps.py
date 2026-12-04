@@ -1402,8 +1402,8 @@ def published_relation_data(
     On Juju 3 `juju show-unit` reports the REMOTE application's databag, so
     the unit on the other end of the relation is the one to ask. Juju 4
     reports the LOCAL side instead, so there the same relation is read from
-    one of the publishing units. The endpoint can admit several relations, so
-    the one carrying the wanted field is the one returned.
+    one of the publishing units. When the endpoint has several relations, the
+    function returns the one that carries the wanted field.
 
     Args:
         juju: Jubilant object.

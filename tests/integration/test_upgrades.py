@@ -30,10 +30,9 @@ BASELINES = ["5/stable", "6/stable"]
 # and the branch that reads it once it is empty.
 LEGACY_SECRET_KEY_BASELINES = frozenset({"5/stable"})
 
-# Baselines that lack endpoints the charm being built declares. Juju 4.0.16
-# and earlier refuse that refresh ("one or more of the provided endpoints
-# ... do not exist", https://github.com/juju/juju/issues/23819, fixed for
-# 4.0.17). Delete the constant and its check once CI runs 4.0.17 or later.
+# Baselines that lack endpoints that the charm declares. Juju 4.0.16 and
+# earlier refuse this refresh (juju/juju#23819); drop this when CI runs
+# 4.0.17 or later.
 FEWER_ENDPOINTS_BASELINES = frozenset({"5/stable"})
 JUJU_REFRESH_FIXED = (4, 0, 17)
 
