@@ -14,7 +14,6 @@ from pathlib import Path
 
 import jubilant
 import pytest
-import requests
 import steps
 from bdd import and_, given, then, when
 
@@ -180,7 +179,7 @@ def test_a_browser_logs_in_over_plain_http(
     with when("the admin logs in through the login form over plain HTTP"):
         url = steps.get_unit_url(juju, steps.UI_NAME)
         # A standard cookie jar keeps and returns cookies as a browser does.
-        browser = requests.Session()
+        browser = steps.http_session()
         form = browser.get(f"{url}/login/", timeout=30)
         form.raise_for_status()
         token = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', form.text)

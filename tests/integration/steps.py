@@ -23,6 +23,8 @@ from urllib.parse import urlparse
 import jubilant
 import requests
 import yaml
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from superset_api import PlainHttpCookieJar
 
@@ -54,6 +56,12 @@ REDIS_NAME = "redis-k8s"
 REDIS_CHANNEL = "latest/edge"
 VALKEY_NAME = "valkey"
 VALKEY_CHANNEL = "9/stable"
+# The servers the charm takes its cache and broker from: the channel each is
+# deployed from, the charm's endpoint, and the server's endpoint.
+CACHES = {
+    VALKEY_NAME: (VALKEY_CHANNEL, "valkey", "valkey-client"),
+    REDIS_NAME: (REDIS_CHANNEL, "redis", "redis"),
+}
 METRICS_PORT = 9102
 # The counter the charm's config increments on every Celery worker heartbeat,
 # which Celery sends every two seconds.
@@ -361,15 +369,18 @@ def add_signing_keys_secret(juju: jubilant.Juju) -> str:
     return str(uri).rsplit(":", maxsplit=1)[-1]
 
 
-def deploy_dependencies(juju: jubilant.Juju) -> None:
-    """Deploy the PostgreSQL and Valkey the charm cannot start without.
+def deploy_dependencies(
+    juju: jubilant.Juju, *, cache: str = VALKEY_NAME
+) -> None:
+    """Deploy the PostgreSQL and the cache the charm cannot start without.
 
     Args:
         juju: Jubilant object.
+        cache: The cache and broker server to deploy, a key of `CACHES`.
     """
     juju.deploy(POSTGRES_NAME, channel=POSTGRES_CHANNEL, trust=True)
-    juju.deploy(VALKEY_NAME, channel=VALKEY_CHANNEL, trust=True)
-    wait_for_active(juju, [POSTGRES_NAME, VALKEY_NAME], timeout=DEPLOY_TIMEOUT)
+    juju.deploy(cache, channel=CACHES[cache][0], trust=True)
+    wait_for_active(juju, [POSTGRES_NAME, cache], timeout=DEPLOY_TIMEOUT)
 
 
 def deploy_superset_application(
@@ -419,15 +430,19 @@ def deploy_superset_application(
     return name
 
 
-def integrate_dependencies(juju: jubilant.Juju, app: str) -> None:
-    """Integrate an application with PostgreSQL and Valkey.
+def integrate_dependencies(
+    juju: jubilant.Juju, app: str, *, cache: str = VALKEY_NAME
+) -> None:
+    """Integrate an application with PostgreSQL and the cache.
 
     Args:
         juju: Jubilant object.
         app: Application name.
+        cache: The cache and broker server to relate, a key of `CACHES`.
     """
+    _, endpoint, cache_endpoint = CACHES[cache]
     juju.integrate(f"{app}:postgresql_db", f"{POSTGRES_NAME}:database")
-    juju.integrate(f"{app}:valkey", f"{VALKEY_NAME}:valkey-client")
+    juju.integrate(f"{app}:{endpoint}", f"{cache}:{cache_endpoint}")
 
 
 def deploy_redis(juju: jubilant.Juju) -> None:
@@ -1029,6 +1044,25 @@ def workload_services(juju: jubilant.Juju, unit: str) -> dict[str, str]:
     return services
 
 
+def http_session() -> requests.Session:
+    """Return a session that resends an idempotent request on a closed connection.
+
+    The rock's gunicorn closes a connection after two idle seconds
+    (`--keep-alive 2`) and recycles a worker after about 1000 requests, so a
+    pooled connection can close just as a request goes out on it. A browser
+    resends a GET then; urllib3 does too with this adapter, and never resends a
+    POST.
+
+    Returns:
+        A new session.
+    """
+    session = requests.Session()
+    adapter = HTTPAdapter(max_retries=Retry(total=3))
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    return session
+
+
 def api_session(
     juju: jubilant.Juju, app: str = UI_NAME, unit: int = 0
 ) -> Tuple[requests.Session, str]:
@@ -1043,7 +1077,7 @@ def api_session(
         The authenticated session and the base URL it is bound to.
     """
     base_url = get_unit_url(juju, app, unit)
-    session = requests.Session()
+    session = http_session()
     # The unit is reached over plain HTTP, and writes need the CSRF token held
     # in Superset's Secure session cookie.
     session.cookies = PlainHttpCookieJar()
