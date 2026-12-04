@@ -34,8 +34,8 @@ it.
 
 The proxy keeps the clients it registers and the tokens it mints in
 whatever `client_storage` it is given. `build_google_mcp_auth_factory()`
-wires in `_build_client_storage()`'s Redis-backed store, built from the
-same redis relation every charm-function already requires. That makes
+wires in `_build_client_storage()`'s store on the Valkey or Redis server
+that every charm-function already requires. That makes
 registrations and tokens visible to every unit, not just the one that
 handled the original registration.
 
@@ -97,7 +97,7 @@ GOOGLE_TOKENINFO_TIMEOUT = 10
 ADVERTISED_SCOPES = ["openid", "profile", "email"]
 
 # templates/superset_config.py's own caches already claim DBs 0-6 on this
-# same Redis. Leaving a gap to 14 instead of taking 7 outright, so a
+# same server. Leaving a gap to 14 instead of taking 7 outright, so a
 # future Superset release adding its own cache doesn't collide with this.
 REDIS_DB = 14
 
@@ -319,8 +319,8 @@ def _build_client_storage() -> Optional[AsyncKeyValue]:
     registrations, tokens, and authorization codes vanish when the pod
     is replaced, and aren't visible to other units.
 
-    REDIS_HOST/REDIS_PORT come from the same redis relation every
-    charm-function already requires for its own caches (see
+    The REDIS_* variables come from the same redis or valkey relation that
+    every charm-function already requires for its own caches (see
     templates/superset_config.py). MCP_REDIS_STORAGE_ENCRYPTION_KEY is
     the signing keys secret's own `secret-key`, set by the charm's
     `get_mcp_auth_config()` — required here too, so this function can
@@ -341,13 +341,34 @@ def _build_client_storage() -> Optional[AsyncKeyValue]:
     try:
         from key_value.aio.stores.redis import RedisStore
         from key_value.aio.wrappers.encryption import FernetEncryptionWrapper
+        from key_value.aio.wrappers.prefix_collections import (
+            PrefixCollectionsWrapper,
+        )
     except ImportError:
         return None
 
+    # A Valkey relation adds an ACL user and TLS. Redis has neither.
+    connection: dict[str, Any] = {}
+    if os.getenv("REDIS_USERNAME"):
+        connection["username"] = os.getenv("REDIS_USERNAME")
+        connection["password"] = os.getenv("REDIS_PASSWORD")
+    if os.getenv("REDIS_TLS", "").lower() == "true":
+        connection["ssl"] = True
+        connection["ssl_ca_certs"] = os.getenv("REDIS_TLS_CA_FILE")
+
+    store: AsyncKeyValue = RedisStore(
+        host=redis_host, port=int(redis_port), db=REDIS_DB, **connection
+    )
+    # The store names a key `<collection>::<key>`, so the prefix that a
+    # Valkey relation user is limited to goes in front of the collection.
+    key_prefix = os.getenv("REDIS_GLOBAL_KEY_PREFIX")
+    if key_prefix:
+        store = PrefixCollectionsWrapper(
+            key_value=store, prefix=f"{key_prefix}mcp"
+        )
+
     return FernetEncryptionWrapper(
-        key_value=RedisStore(
-            host=redis_host, port=int(redis_port), db=REDIS_DB
-        ),
+        key_value=store,
         source_material=encryption_key,
         salt="mcp-redis-storage-encryption-key",
         raise_on_decryption_error=False,

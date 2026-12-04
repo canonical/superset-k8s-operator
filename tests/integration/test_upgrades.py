@@ -6,7 +6,10 @@
 
 Merging publishes to `latest/edge`, and the revision is promoted from there.
 Every published release an operator can be running has to come out of that
-refresh as active and with its content intact.
+refresh as active and with its content intact. The published releases have
+no `valkey` endpoint, so a baseline runs on Redis and stays on it through the
+refresh. Moving a deployment to Valkey is a separate step, covered in
+`test_valkey.py`.
 """
 
 import logging
@@ -44,7 +47,7 @@ def configure_signing_keys(juju: jubilant.Juju, app: str) -> None:
 
 
 def deploy_baseline(juju: jubilant.Juju, channel: str) -> None:
-    """Deploy a published release on its dependencies.
+    """Deploy a published release on PostgreSQL and Redis.
 
     Args:
         juju: Jubilant object.
@@ -53,7 +56,7 @@ def deploy_baseline(juju: jubilant.Juju, channel: str) -> None:
     logger.info("Deploying '%s' from channel '%s'", steps.CHARM_NAME, channel)
     legacy = channel in LEGACY_SECRET_KEY_BASELINES
 
-    steps.deploy_dependencies(juju)
+    steps.deploy_dependencies(juju, cache=steps.REDIS_NAME)
     config: dict = {"load-examples": True}
     if legacy:
         config["superset-secret-key"] = steps.SECRET_KEY
@@ -64,7 +67,9 @@ def deploy_baseline(juju: jubilant.Juju, channel: str) -> None:
         channel=channel,
         config=config,
     )
-    steps.integrate_dependencies(juju, steps.CHARM_NAME)
+    steps.integrate_dependencies(
+        juju, steps.CHARM_NAME, cache=steps.REDIS_NAME
+    )
     if not legacy:
         configure_signing_keys(juju, steps.CHARM_NAME)
 

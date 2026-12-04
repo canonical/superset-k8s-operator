@@ -1,9 +1,10 @@
 import json
 import os
 import secrets
+from urllib.parse import quote
 from cachelib.redis import RedisCache
 from celery.schedules import crontab
-from celery.signals import import_modules
+from celery.signals import heartbeat_sent, import_modules
 from flask_appbuilder.security.manager import AUTH_OAUTH
 from flask import current_app, session
 from flask_login import user_logged_in
@@ -63,43 +64,97 @@ PREFERRED_DATABASE = [
 # `hive+tls://` connection is created.
 registry.register("hive.tls", "hive_tls", "HiveTLSDialect")
 
-# Redis caching
+# Redis or Valkey caching. A Valkey relation adds an ACL user, TLS and a key
+# prefix, and its user may only touch keys and channels that carry the prefix.
+# For Redis all three are unset, and every value below is what it was before.
+redis_username = os.getenv("REDIS_USERNAME")
+redis_password = os.getenv("REDIS_PASSWORD")
+redis_tls = os.getenv("REDIS_TLS", "").lower() == "true"
+redis_tls_ca_file = os.getenv("REDIS_TLS_CA_FILE")
+redis_key_prefix = os.getenv("REDIS_GLOBAL_KEY_PREFIX", "")
+
+# redis-py arguments for every cachelib client. flask-caching passes
+# CACHE_OPTIONS through to redis-py, which is the only way to give it a
+# username.
+redis_client_options = {}
+if redis_username:
+    redis_client_options.update(
+        username=redis_username, password=redis_password
+    )
+if redis_tls:
+    redis_client_options.update(
+        ssl=True, ssl_cert_reqs="required", ssl_ca_certs=redis_tls_ca_file
+    )
+
+
+def redis_url(db):
+    """Return the URL of a logical database, for Celery.
+
+    Args:
+        db: the logical database number.
+
+    Returns:
+        The URL, with credentials and TLS settings when there are any.
+    """
+    scheme = "rediss" if redis_tls else "redis"
+    auth = ""
+    if redis_username:
+        auth = f"{quote(redis_username, safe='')}:{quote(redis_password, safe='')}@"
+    query = ""
+    if redis_tls:
+        query = "?ssl_cert_reqs=required"
+        if redis_tls_ca_file:
+            query += f"&ssl_ca_certs={quote(redis_tls_ca_file)}"
+    return (
+        f"{scheme}://{auth}{os.getenv('REDIS_HOST')}:{os.getenv('REDIS_PORT')}"
+        f"/{db}{query}"
+    )
+
+
 CACHE_CONFIG = {
     "CACHE_TYPE": "RedisCache",
     "CACHE_DEFAULT_TIMEOUT": int(os.getenv("REDIS_TIMEOUT", 300)),
+    # flask-caching's own default, with the key prefix in front.
+    "CACHE_KEY_PREFIX": f"{redis_key_prefix}flask_cache_",
     "CACHE_REDIS_HOST": os.getenv("REDIS_HOST"),
     "CACHE_REDIS_PORT": int(os.getenv("REDIS_PORT")),
     "CACHE_REDIS_DB": 0,
+    "CACHE_OPTIONS": redis_client_options,
 }
 # TALISMAN_ENABLED=True
 FILTER_STATE_CACHE_CONFIG = {
     "CACHE_TYPE": "RedisCache",
     "CACHE_DEFAULT_TIMEOUT": int(os.getenv("REDIS_TIMEOUT", 300)),
-    "CACHE_KEY_PREFIX": "superset_filter_cache",
+    "CACHE_KEY_PREFIX": f"{redis_key_prefix}superset_filter_cache",
     "CACHE_REDIS_HOST": os.getenv("REDIS_HOST"),
     "CACHE_REDIS_PORT": int(os.getenv("REDIS_PORT")),
     "CACHE_REDIS_DB": 1,
+    "CACHE_OPTIONS": redis_client_options,
 }
 EXPLORE_FORM_DATA_CACHE_CONFIG = {
     "CACHE_TYPE": "RedisCache",
     "CACHE_DEFAULT_TIMEOUT": int(os.getenv("REDIS_TIMEOUT", 300)),
-    "CACHE_KEY_PREFIX": "superset_explore_cache",
+    "CACHE_KEY_PREFIX": f"{redis_key_prefix}superset_explore_cache",
     "CACHE_REDIS_HOST": os.getenv("REDIS_HOST"),
     "CACHE_REDIS_PORT": int(os.getenv("REDIS_PORT")),
     "CACHE_REDIS_DB": 2,
+    "CACHE_OPTIONS": redis_client_options,
 }
 DATA_CACHE_CONFIG = {
     "CACHE_TYPE": "RedisCache",
     "CACHE_DEFAULT_TIMEOUT": int(os.getenv("REDIS_TIMEOUT", 300)),
+    "CACHE_KEY_PREFIX": f"{redis_key_prefix}flask_cache_",
     "CACHE_REDIS_HOST": os.getenv("REDIS_HOST"),
     "CACHE_REDIS_PORT": int(os.getenv("REDIS_PORT")),
     "CACHE_REDIS_DB": 3,
+    "CACHE_OPTIONS": redis_client_options,
 }
 
 RESULTS_BACKEND = RedisCache(
     host=os.getenv("REDIS_HOST"),
     port=int(os.getenv("REDIS_PORT")),
-    key_prefix="superset_results",
+    key_prefix=f"{redis_key_prefix}superset_results",
+    **redis_client_options,
 )
 
 TALISMAN_ENABLED = True
@@ -254,14 +309,35 @@ def register_async_query_tasks(**kwargs):
         import superset.tasks.async_queries  # noqa: F401
 
 
+@heartbeat_sent.connect
+def count_worker_heartbeat(sender, **kwargs):
+    """Count a worker's heartbeats in statsd, for the `WorkersDown` alert.
+
+    A worker started with `-E` sends one every two seconds. The counter is
+    what shows a worker is alive when no celery-exporter runs beside it.
+
+    Args:
+        sender: the worker's heart.
+        kwargs: unused signal arguments.
+    """
+    STATS_LOGGER.incr("celery_worker_heartbeat")
+
+
 # Celery cache warm-up
 class CeleryConfig(object):
-    broker_url = (
-        f"redis://{os.getenv('REDIS_HOST')}:{os.getenv('REDIS_PORT')}/4"
-    )
+    broker_url = redis_url(4)
     imports = ("superset.sql_lab",)
-    result_backend = (
-        f"redis://{os.getenv('REDIS_HOST')}:{os.getenv('REDIS_PORT')}/5"
+    result_backend = redis_url(5)
+    if redis_key_prefix:
+        broker_transport_options = {"global_keyprefix": redis_key_prefix}
+        result_backend_transport_options = {
+            "global_keyprefix": redis_key_prefix
+        }
+    # Remote control subscribes to a channel pattern, which a Valkey
+    # relation user may not do. Gossip has the same need, and the worker's
+    # command line turns it off from CELERY_WORKER_WITHOUT_GOSSIP.
+    worker_enable_remote_control = (
+        os.getenv("CELERY_REMOTE_CONTROL", "true").lower() != "false"
     )
     worker_log_level = "DEBUG"
     worker_prefetch_multiplier = 1
@@ -347,15 +423,20 @@ if os.getenv("ALERT_REPORTS", "").lower() == "true":
     FEATURE_FLAGS["PLAYWRIGHT_REPORTS_AND_THUMBNAILS"] = True
 
 # Asynchronous queries
-GLOBAL_ASYNC_QUERIES_REDIS_STREAM_PREFIX = "async-events-"
+GLOBAL_ASYNC_QUERIES_REDIS_STREAM_PREFIX = f"{redis_key_prefix}async-events-"
 GLOBAL_ASYNC_QUERIES_JWT_SECRET = os.environ["GLOBAL_ASYNC_QUERIES_JWT"]
 GLOBAL_ASYNC_QUERIES_CACHE_BACKEND = {
     "CACHE_TYPE": "RedisCache",
-    "CACHE_KEY_PREFIX": "superset_gaq_",
+    "CACHE_KEY_PREFIX": f"{redis_key_prefix}superset_gaq_",
     "CACHE_DEFAULT_TIMEOUT": int(os.getenv("REDIS_TIMEOUT", 300)),
     "CACHE_REDIS_HOST": os.getenv("REDIS_HOST"),
     "CACHE_REDIS_PORT": int(os.getenv("REDIS_PORT")),
     "CACHE_REDIS_DB": 6,
+    # Superset builds this client itself and ignores CACHE_OPTIONS.
+    "CACHE_REDIS_USER": redis_username,
+    "CACHE_REDIS_PASSWORD": redis_password,
+    "CACHE_REDIS_SSL": redis_tls,
+    "CACHE_REDIS_SSL_CA_CERTS": redis_tls_ca_file,
 }
 GLOBAL_ASYNC_QUERIES_POLLING_DELAY = int(os.getenv("GLOBAL_ASYNC_QUERIES_POLLING_DELAY", "500"))
 SECRET_KEY = os.getenv("SUPERSET_SECRET_KEY")

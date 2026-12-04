@@ -7,8 +7,8 @@
 The UI, the worker, and mcp are the applications a deployment scales. The
 UI serves requests from every unit, and every worker unit is a Celery
 daemon that has to join the broker to be doing anything at all. mcp's
-Google OAuth proxy keeps registered clients in Redis instead of a
-pod-local file, so scaling it doesn't fragment that state across units.
+Google OAuth proxy keeps registered clients in the shared cache instead of
+a pod-local file, so scaling it doesn't fragment that state across units.
 """
 
 import logging
@@ -62,23 +62,21 @@ def test_the_worker_scales_out_and_every_daemon_joins_the_broker(
 ):
     """Scenario: the worker is scaled out to run more Celery tasks.
 
-    Given a Superset deployment with one worker answering on the broker
+    Given a Superset deployment with one running worker
     When the worker is scaled out to two units
-    Then two Celery daemons answer on the broker
+    Then two Celery daemons run
     """
     juju = superset_deployment
 
-    with given(
-        "a Superset deployment with one worker answering on the broker"
-    ):
+    with given("a Superset deployment with one running worker"):
         steps.wait_for_celery_workers(juju, 1)
 
     with when("the worker is scaled out to two units"):
         steps.scale(juju, steps.WORKER_NAME, 2)
 
-    with then("two Celery daemons answer on the broker"):
+    with then("two Celery daemons run"):
         workers = steps.wait_for_celery_workers(juju, 2)
-        logger.info("Celery workers on the broker: %s", list(workers))
+        logger.info("Running Celery workers: %s", list(workers))
 
 
 def test_scaling_back_in_leaves_a_working_deployment(
@@ -89,7 +87,7 @@ def test_scaling_back_in_leaves_a_working_deployment(
     Given a Superset deployment scaled out to two UI and two worker units
     When both applications are scaled back in to one unit
     Then the surviving UI unit serves Superset
-    And one Celery daemon answers on the broker
+    And one Celery daemon runs
     """
     juju = superset_deployment
 
@@ -106,7 +104,7 @@ def test_scaling_back_in_leaves_a_working_deployment(
     with then("the surviving UI unit serves Superset"):
         steps.assert_ui_serves(juju)
 
-    with and_("one Celery daemon answers on the broker"):
+    with and_("one Celery daemon runs"):
         steps.wait_for_celery_workers(juju, 1)
 
 
@@ -134,7 +132,7 @@ def _authorize_recognizes(url: str, client_id: str) -> bool:
     `/authorize` redirects (302) once the proxy's `get_client()` finds the
     client, and answers a 400 "not found" error when it doesn't.
     Recognizing a client registered on a different unit therefore
-    requires the two units to share the same Redis-backed, decryptable
+    requires the two units to share the same cache-backed, decryptable
     `client_storage`.
 
     Args:
@@ -260,7 +258,7 @@ def test_the_mcp_oauth_proxy_scaling_back_in_does_not_lose_a_registration(
     Scaling removes the highest-numbered unit, so registering against
     unit 1 is what makes this test meaningful. A client registered on
     unit 0 would survive regardless, which wouldn't tell apart a real
-    Redis-backed store from a pod-local one that got lucky.
+    shared store from a pod-local one that got lucky.
 
     Given mcp scaled out to two units, with a client registered against the
         one about to be removed

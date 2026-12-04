@@ -90,7 +90,7 @@ def test_a_worker_waits_for_the_ui_to_migrate_the_database(
     When the UI is deployed and related to the same database
     Then the UI migrates the database and becomes active
     And the worker, the beat scheduler and mcp stop waiting and become active
-    And the worker's Celery daemon answers on the broker
+    And the worker's Celery daemon is running
     """
     juju = non_ui_applications_ahead_of_the_ui
 
@@ -123,5 +123,5 @@ def test_a_worker_waits_for_the_ui_to_migrate_the_database(
     ):
         steps.wait_for_active(juju, NON_UI_APPS, timeout=steps.DEPLOY_TIMEOUT)
 
-    with and_("the worker's Celery daemon answers on the broker"):
+    with and_("the worker's Celery daemon is running"):
         steps.wait_for_celery_workers(juju, 1)

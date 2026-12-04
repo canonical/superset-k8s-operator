@@ -4,11 +4,12 @@
 """Unit tests for the metrics each charm function exports."""
 
 import dataclasses
+import json
 
 from ops.testing import Relation, TCPPort, UDPPort
 
 from literals import MCP_PORT
-from tests.unit.helpers import build_state
+from tests.unit.helpers import REDIS_HOST, build_state
 
 
 def test_observability_pebble_layer(ctx):
@@ -31,8 +32,10 @@ def test_a_worker_keeps_its_statsd_sink(ctx):
     Running celery-exporter in place of statsd_exporter leaves nothing
     listening on the statsd port, which drops every counter the report and
     prune tasks emit, so a worker runs both on ports of their own.
+    celery-exporter runs on Redis only; on Valkey the ACL refuses its event
+    subscription.
     """
-    state_in = build_state(config={"charm-function": "worker"})
+    state_in = build_state(config={"charm-function": "worker"}, cache="redis")
 
     state_out = ctx.run(ctx.on.config_changed(), state_in)
 
@@ -41,7 +44,7 @@ def test_a_worker_keeps_its_statsd_sink(ctx):
         services["metrics-exporter"]["command"] == "/usr/bin/statsd_exporter"
     )
     assert services["celery-exporter"]["command"] == (
-        "/usr/bin/celery-exporter --broker-url redis://redis-host:6379/4 "
+        f"/usr/bin/celery-exporter --broker-url redis://{REDIS_HOST}:6379/4 "
         "--port 9103"
     )
 
@@ -72,6 +75,24 @@ def test_a_beat_scheduler_advertises_no_scrape_target(ctx):
     assert state_out.get_relation(relation.id).local_app_data == {}
 
 
+def test_a_scrape_target_carries_its_charm_function(ctx):
+    """`WorkersDown` finds a worker's targets by the `charm_function` label."""
+    relation = Relation("metrics-endpoint")
+    state_in = build_state(
+        config={"charm-function": "worker"}, extra_relations=(relation,)
+    )
+
+    state_out = ctx.run(ctx.on.config_changed(), state_in)
+
+    jobs = json.loads(
+        state_out.get_relation(relation.id).local_app_data["scrape_jobs"]
+    )
+    assert jobs
+    for job in jobs:
+        for static_config in job["static_configs"]:
+            assert static_config["labels"] == {"charm_function": "worker"}
+
+
 def test_each_function_opens_the_ports_it_serves_on(ctx):
     """The ports follow what the function actually exposes."""
     ui = ctx.run(ctx.on.config_changed(), build_state())
@@ -89,8 +110,18 @@ def test_each_function_opens_the_ports_it_serves_on(ctx):
         TCPPort(9102),
         UDPPort(9125),
     }
-    assert worker.opened_ports == {TCPPort(9102), TCPPort(9103)}
+    assert worker.opened_ports == {TCPPort(9102)}
     assert beat.opened_ports == set()
+
+
+def test_a_worker_on_redis_also_opens_the_celery_exporter_port(ctx):
+    """On Redis a worker runs celery-exporter on a port of its own."""
+    worker = ctx.run(
+        ctx.on.config_changed(),
+        build_state(config={"charm-function": "worker"}, cache="redis"),
+    )
+
+    assert worker.opened_ports == {TCPPort(9102), TCPPort(9103)}
 
 
 def test_mcp_opens_its_own_port(ctx):
@@ -140,4 +171,4 @@ def test_a_reconfigured_function_stops_advertising_its_old_ports(ctx):
         ),
     )
 
-    assert worker.opened_ports == {TCPPort(9102), TCPPort(9103)}
+    assert worker.opened_ports == {TCPPort(9102)}

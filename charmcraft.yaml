@@ -17,7 +17,7 @@ description: |
   Superset on Kubernetes. One charm is deployed as three applications: the web UI,
   a Celery worker that runs asynchronous queries, alerts and reports, and a beat
   scheduler that dispatches them. It stores its metadata in PostgreSQL, uses Redis
-  as cache and broker, creates database connections automatically from Trino
+  or Valkey as cache and broker, creates database connections automatically from Trino
   catalogs, authenticates users through an identity provider over the oauth
   interface, and sends metrics to the Canonical Observability Stack.
 
@@ -106,7 +106,11 @@ requires:
     limit: 1
   redis:
     interface: redis
-    optional: false
+    optional: true
+    limit: 1
+  valkey:
+    interface: valkey_client
+    optional: true
     limit: 1
   logging:
     interface: loki_push_api

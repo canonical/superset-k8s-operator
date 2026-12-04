@@ -23,7 +23,8 @@ from urllib.parse import urlparse
 import jubilant
 import requests
 import yaml
-from celery import Celery
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from superset_api import PlainHttpCookieJar
 
@@ -53,8 +54,19 @@ POSTGRES_NAME = "postgresql-k8s"
 POSTGRES_CHANNEL = "14/stable"
 REDIS_NAME = "redis-k8s"
 REDIS_CHANNEL = "latest/edge"
-REDIS_PORT = 6379
-REDIS_BROKER_DB = 4  # the Celery broker DB Superset puts its task queue on.
+VALKEY_NAME = "valkey"
+VALKEY_CHANNEL = "9/stable"
+# The servers the charm takes its cache and broker from: the channel each is
+# deployed from, the charm's endpoint, and the server's endpoint.
+CACHES = {
+    VALKEY_NAME: (VALKEY_CHANNEL, "valkey", "valkey-client"),
+    REDIS_NAME: (REDIS_CHANNEL, "redis", "redis"),
+}
+METRICS_PORT = 9102
+# The counter the charm's config increments on every Celery worker heartbeat,
+# which Celery sends every two seconds.
+WORKER_HEARTBEAT_METRIC = "superset_celery_worker_heartbeat"
+HEARTBEAT_WINDOW = 6
 
 TLS_NAME = "self-signed-certificates"
 TLS_CHANNEL = "1/stable"
@@ -357,15 +369,18 @@ def add_signing_keys_secret(juju: jubilant.Juju) -> str:
     return str(uri).rsplit(":", maxsplit=1)[-1]
 
 
-def deploy_dependencies(juju: jubilant.Juju) -> None:
-    """Deploy the PostgreSQL and Redis the charm cannot start without.
+def deploy_dependencies(
+    juju: jubilant.Juju, *, cache: str = VALKEY_NAME
+) -> None:
+    """Deploy the PostgreSQL and the cache the charm cannot start without.
 
     Args:
         juju: Jubilant object.
+        cache: The cache and broker server to deploy, a key of `CACHES`.
     """
     juju.deploy(POSTGRES_NAME, channel=POSTGRES_CHANNEL, trust=True)
-    juju.deploy(REDIS_NAME, channel=REDIS_CHANNEL, trust=True)
-    wait_for_active(juju, [POSTGRES_NAME, REDIS_NAME], timeout=DEPLOY_TIMEOUT)
+    juju.deploy(cache, channel=CACHES[cache][0], trust=True)
+    wait_for_active(juju, [POSTGRES_NAME, cache], timeout=DEPLOY_TIMEOUT)
 
 
 def deploy_superset_application(
@@ -415,15 +430,83 @@ def deploy_superset_application(
     return name
 
 
-def integrate_dependencies(juju: jubilant.Juju, app: str) -> None:
-    """Integrate an application with PostgreSQL and Redis.
+def integrate_dependencies(
+    juju: jubilant.Juju, app: str, *, cache: str = VALKEY_NAME
+) -> None:
+    """Integrate an application with PostgreSQL and the cache.
 
     Args:
         juju: Jubilant object.
         app: Application name.
+        cache: The cache and broker server to relate, a key of `CACHES`.
     """
+    _, endpoint, cache_endpoint = CACHES[cache]
     juju.integrate(f"{app}:postgresql_db", f"{POSTGRES_NAME}:database")
-    juju.integrate(f"{app}:redis", f"{REDIS_NAME}:redis")
+    juju.integrate(f"{app}:{endpoint}", f"{cache}:{cache_endpoint}")
+
+
+def deploy_redis(juju: jubilant.Juju) -> None:
+    """Deploy the Redis that the charm also accepts in place of Valkey.
+
+    Args:
+        juju: Jubilant object.
+    """
+    juju.deploy(REDIS_NAME, channel=REDIS_CHANNEL, trust=True)
+    wait_for_active(juju, [REDIS_NAME], timeout=DEPLOY_TIMEOUT)
+
+
+def run_async_query(
+    session: requests.Session, url: str, database_id: int, sql: str
+) -> list:
+    """Run a query in SQL Lab as an asynchronous Celery task.
+
+    The UI queues the query on the broker and a worker runs it, so the rows
+    come back only when the UI, the broker and a worker all work.
+
+    Args:
+        session: Authenticated Superset API session.
+        url: Superset base URL.
+        database_id: A database that allows asynchronous queries.
+        sql: The query.
+
+    Returns:
+        The rows of the result.
+    """
+    since = int(time.time() * 1000) - 1000
+    tab = f"async-{since}"
+    response = session.post(
+        f"{url}/api/v1/sqllab/execute/",
+        json={
+            "database_id": database_id,
+            "sql": sql,
+            "runAsync": True,
+            "client_id": str(since)[-10:],
+            "tab": tab,
+        },
+        timeout=60,
+    )
+    assert response.status_code == 202, response.text
+    query: dict = {}
+    deadline = time.time() + 5 * 60
+    while time.time() < deadline:
+        found = session.get(
+            f"{url}/api/v1/query/updated_since",
+            params={"q": f"(last_updated_ms:{since})"},
+            timeout=30,
+        ).json()["result"]
+        mine = [q for q in found if q.get("tab") == tab]
+        query = mine[-1] if mine else {}
+        if query.get("state") in ("success", "failed", "stopped"):
+            break
+        time.sleep(2)
+    assert query.get("state") == "success", f"async query ended as {query}"
+    results = session.get(
+        f"{url}/api/v1/sqllab/results/",
+        params={"q": f"(key:'{query['resultsKey']}')"},
+        timeout=30,
+    )
+    assert results.ok, results.text
+    return results.json()["data"]
 
 
 def deploy_superset(
@@ -961,6 +1044,25 @@ def workload_services(juju: jubilant.Juju, unit: str) -> dict[str, str]:
     return services
 
 
+def http_session() -> requests.Session:
+    """Return a session that resends an idempotent request on a closed connection.
+
+    The rock's gunicorn closes a connection after two idle seconds
+    (`--keep-alive 2`) and recycles a worker after about 1000 requests, so a
+    pooled connection can close just as a request goes out on it. A browser
+    resends a GET then; urllib3 does too with this adapter, and never resends a
+    POST.
+
+    Returns:
+        A new session.
+    """
+    session = requests.Session()
+    adapter = HTTPAdapter(max_retries=Retry(total=3))
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    return session
+
+
 def api_session(
     juju: jubilant.Juju, app: str = UI_NAME, unit: int = 0
 ) -> Tuple[requests.Session, str]:
@@ -975,7 +1077,7 @@ def api_session(
         The authenticated session and the base URL it is bound to.
     """
     base_url = get_unit_url(juju, app, unit)
-    session = requests.Session()
+    session = http_session()
     # The unit is reached over plain HTTP, and writes need the CSRF token held
     # in Superset's Secure session cookie.
     session.cookies = PlainHttpCookieJar()
@@ -1141,63 +1243,82 @@ def create_metadata_backed_chart(
     return database_id, dataset_id, chart_id
 
 
-def celery_app(juju: jubilant.Juju) -> Celery:
-    """Return a Celery client bound to the deployment's broker.
+def _worker_heartbeats(juju: jubilant.Juju) -> dict[str, float]:
+    """Read each worker unit's Celery heartbeat counter.
 
     Args:
         juju: Jubilant object.
 
     Returns:
-        A Celery application pointed at the Redis broker Superset uses.
+        Mapping of worker unit name to its counter, for the units that
+        serve one.
     """
-    status = juju.status()
-    redis_address = status.apps[REDIS_NAME].units[f"{REDIS_NAME}/0"].address
-    return Celery(
-        "superset",
-        broker=f"redis://{redis_address}:{REDIS_PORT}/{REDIS_BROKER_DB}",
-    )
+    beats = {}
+    for name, unit in juju.status().apps[WORKER_NAME].units.items():
+        try:
+            metrics = requests.get(
+                f"http://{unit.address}:{METRICS_PORT}/metrics", timeout=10
+            ).text
+        except requests.RequestException:
+            continue
+        for line in metrics.splitlines():
+            if line.startswith(f"{WORKER_HEARTBEAT_METRIC} "):
+                beats[name] = float(line.split()[1])
+    return beats
 
 
-def celery_workers(juju: jubilant.Juju) -> dict:
-    """Return the workers that answer a control ping on the broker.
+def celery_workers(juju: jubilant.Juju) -> dict[str, float]:
+    """Return the worker units whose Celery daemon is running.
+
+    Celery starts a worker's heart once it has connected to the broker, and
+    the charm's config counts each heartbeat in statsd. The exporter keeps
+    the counter across workload restarts, so a unit counts only when its
+    counter grows between two reads.
 
     Args:
         juju: Jubilant object.
 
     Returns:
-        Mapping of worker hostname to its ping reply, empty when none answer.
+        Mapping of worker unit name to its latest heartbeat count.
     """
-    return celery_app(juju).control.inspect(timeout=10).ping() or {}
+    first = _worker_heartbeats(juju)
+    time.sleep(HEARTBEAT_WINDOW)
+    second = _worker_heartbeats(juju)
+    return {
+        unit: count
+        for unit, count in second.items()
+        if unit in first and count > first[unit]
+    }
 
 
 def wait_for_celery_workers(
     juju: jubilant.Juju, count: int, *, timeout: float = 10 * 60
-) -> dict:
-    """Wait until an exact number of Celery workers answer on the broker.
+) -> dict[str, float]:
+    """Wait until an exact number of Celery workers are running.
 
     The wait is performed by `poll_until`, which fails the scenario if the
     count is never reached.
 
     Args:
         juju: Jubilant object.
-        count: The number of workers expected to answer.
+        count: The number of workers expected to run.
         timeout: Maximum seconds to wait.
 
     Returns:
-        The workers that answered.
+        The running workers and their heartbeat counts.
     """
-    workers: dict = {}
+    workers: dict[str, float] = {}
 
-    def _answered() -> bool:
-        """Return True once the expected number of workers answer."""
+    def _running() -> bool:
+        """Return True once the expected number of workers run."""
         nonlocal workers
         workers = celery_workers(juju)
         return len(workers) == count
 
     poll_until(
         juju,
-        _answered,
-        f"expected {count} Celery workers on the broker, got {workers}",
+        _running,
+        f"expected {count} running Celery workers, got {workers}",
         timeout=timeout,
     )
     return workers

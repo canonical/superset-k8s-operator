@@ -436,7 +436,7 @@ def test_the_beat_scheduler_dispatches_a_report_the_worker_runs(
     """Scenario: a report runs end to end.
 
     Given a Superset deployment rendering reports in dry-run mode
-    And a Celery daemon answering on the broker
+    And a running Celery daemon
     When an active report schedule is created
     Then the report is executed
     """
@@ -447,7 +447,7 @@ def test_the_beat_scheduler_dispatches_a_report_the_worker_runs(
             juju, screenshot_timeout=600, global_async_queries=False
         )
 
-    with and_("a Celery daemon answering on the broker"):
+    with and_("a running Celery daemon"):
         steps.wait_for_celery_workers(juju, 1)
         beat_plan = steps.workload_services(juju, f"{steps.BEAT_NAME}/0")
         assert (

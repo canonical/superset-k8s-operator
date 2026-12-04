@@ -18,11 +18,12 @@ from literals import (
 )
 
 
-def metrics_targets(function):
+def metrics_targets(function, celery_exporter=True):
     """Return the scrape targets a charm function exposes.
 
     Args:
         function: the `charm-function` value.
+        celery_exporter: whether a worker runs celery-exporter.
 
     Returns:
         The targets to advertise, empty for a function that exports nothing.
@@ -32,12 +33,12 @@ def metrics_targets(function):
 
     fqdn = socket.getfqdn()
     targets = [f"{fqdn}:{PROMETHEUS_METRICS_PORT}"]
-    if function == WORKER_FUNCTION:
+    if function == WORKER_FUNCTION and celery_exporter:
         targets.append(f"{fqdn}:{CELERY_METRICS_PORT}")
     return targets
 
 
-def metrics_services(function, after, redis_hostname, redis_port):
+def metrics_services(function, after, backend):
     """Return the exporter services a charm function runs.
 
     A worker carries a statsd_exporter like the UI does, because the report
@@ -45,14 +46,16 @@ def metrics_services(function, after, redis_hostname, redis_port):
     celery-exporter in its place leaves nothing listening on the statsd port
     and drops every one of those counters. It carries celery-exporter as well,
     on a port of its own, because task events are only visible on the broker.
-    A beat scheduler reports nothing, so it is given no exporter rather than
-    one that would only ever export the exporter's own runtime.
+    A backend that refuses channel pattern subscriptions gets no
+    celery-exporter, because the exporter subscribes to the event stream
+    with one and exits when it is refused. A beat scheduler reports nothing,
+    so it is given no exporter rather than one that would only ever export
+    the exporter's own runtime.
 
     Args:
         function: the `charm-function` value.
         after: the workload service the exporters start after.
-        redis_hostname: the Redis host celery-exporter reads events from.
-        redis_port: the Redis port celery-exporter reads events from.
+        backend: the `CacheBackend` that holds the Celery broker.
 
     Returns:
         The exporter services, empty for a beat scheduler.
@@ -73,26 +76,30 @@ def metrics_services(function, after, redis_hostname, redis_port):
     if function != WORKER_FUNCTION:
         return services
 
+    # A layer added with `combine` keeps services that a new version of it
+    # leaves out, so the exporter of a worker that moved off Redis is
+    # disabled rather than omitted, and the charm stops it after the replan.
     services["celery-exporter"] = {
         "override": "replace",
         "summary": "celery exporter",
         "command": (
             "/usr/bin/celery-exporter --broker-url "
-            f"redis://{redis_hostname}:{redis_port}/4 "
+            f"redis://{backend.host}:{backend.port}/4 "
             f"--port {CELERY_METRICS_PORT}"
         ),
-        "startup": "enabled",
+        "startup": "enabled" if backend.pattern_subscriptions else "disabled",
         "after": [after],
     }
 
     return services
 
 
-def metrics_ports(function):
+def metrics_ports(function, celery_exporter=True):
     """Return the ports a charm function exposes its metrics on.
 
     Args:
         function: the `charm-function` value.
+        celery_exporter: whether a worker runs celery-exporter.
 
     Returns:
         The ports to open, empty for a function that exports nothing.
@@ -102,7 +109,7 @@ def metrics_ports(function):
 
     ports = [Port("tcp", PROMETHEUS_METRICS_PORT)]
 
-    if function == WORKER_FUNCTION:
+    if function == WORKER_FUNCTION and celery_exporter:
         ports.append(Port("tcp", CELERY_METRICS_PORT))
 
     if function == UI_FUNCTION:
