@@ -15,8 +15,7 @@ def pytest_addoption(
         parser: pytest command line parser.
         pluginmanager: pytest plugin manager.
     """
-    # The prebuilt charm file. In the integration-juju4 env the opcli plugin
-    # registers its own --charm-file (as NAME=PATH), so keep that one.
+    # opcli registers its own --charm-file (NAME=PATH); keep it when present.
     if not pluginmanager.has_plugin("pytest_opcli"):
         parser.addoption("--charm-file", action="append", default=[])
 

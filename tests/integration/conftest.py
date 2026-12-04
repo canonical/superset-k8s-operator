@@ -27,9 +27,6 @@ logger = logging.getLogger(__name__)
 def _opcli_active(request: FixtureRequest) -> bool:
     """Tell whether the charm-ci (opcli) pytest plugin is loaded.
 
-    It is installed only in the integration-juju4 tox env, which charm-ci
-    runs; operator-workflows passes --charm-file and --superset-image instead.
-
     Args:
         request: Pytest request object.
 
@@ -59,7 +56,6 @@ def charm(request: FixtureRequest) -> Path:
         ValueError: If the working directory holds more than one.
     """
     if _opcli_active(request):
-        # charm-ci built the charm; the opcli plugin knows where it is.
         return Path(request.getfixturevalue("charm_path"))
 
     charm_file = request.config.getoption("--charm-file")
@@ -147,7 +143,6 @@ def charm_image(request: FixtureRequest) -> str:
     """
     image = request.config.getoption("--superset-image")
     if not image and _opcli_active(request):
-        # charm-ci built the rock; the opcli plugin maps it to the resource.
         image = request.getfixturevalue("resource_images")["superset-image"]
     if not image:
         if request.config.getoption("--no-deploy"):
