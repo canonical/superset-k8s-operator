@@ -16,6 +16,5 @@ locals {
     redis         = "redis"
     smtp          = "smtp"
     trino_catalog = "trino-catalog"
-    valkey        = "valkey"
   }
 }

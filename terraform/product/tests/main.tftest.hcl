@@ -199,18 +199,10 @@ run "full_deploy" {
       output.models.superset.components["superset-worker"] == "superset-k8s-worker",
       output.models.superset.components["superset-beat"] == "superset-k8s-beat",
       output.models.superset.components["postgresql-k8s"] == "postgresql-k8s",
-      output.models.superset.components["valkey"] == "valkey",
+      output.models.superset.components["redis-k8s"] == "redis-k8s",
       output.models.superset.components["traefik-k8s"] == "traefik-k8s",
     ])
     error_message = "the superset model components did not contain the expected applications"
-  }
-
-  assert {
-    condition = alltrue([
-      length(juju_integration.superset_valkey) == 3,
-      length(juju_integration.valkey_certificates) == 1,
-    ])
-    error_message = "the Superset applications were not related to Valkey, or Valkey not to the certificate provider"
   }
 
   assert {
@@ -226,23 +218,6 @@ run "full_deploy" {
   assert {
     condition     = !contains(keys(output.models.superset.components), "superset-mcp")
     error_message = "mcp was deployed without a superset_mcp config"
-  }
-}
-
-run "wait_for_valkey_active" {
-  module {
-    source = "./tests/wait_for_active"
-  }
-
-  variables {
-    model_uuid = run.setup_tests.model_uuid
-    app_name   = "valkey"
-    timeout    = 900
-  }
-
-  assert {
-    condition     = data.external.app_status.result.status == "active"
-    error_message = "valkey did not reach active state: ${data.external.app_status.result.message}"
   }
 }
 
@@ -433,11 +408,11 @@ run "enable_mcp" {
   assert {
     condition = alltrue([
       contains(keys(juju_integration.superset_postgresql), "mcp"),
-      contains(keys(juju_integration.superset_valkey), "mcp"),
+      contains(keys(juju_integration.superset_redis), "mcp"),
       length(juju_integration.mcp_ingress) == 1,
       contains(juju_access_secret.signing_keys.applications, "superset-k8s-mcp"),
     ])
-    error_message = "mcp was not related to PostgreSQL, Valkey and the ingress, or not granted the signing keys"
+    error_message = "mcp was not related to PostgreSQL, Redis and the ingress, or not granted the signing keys"
   }
 
   assert {

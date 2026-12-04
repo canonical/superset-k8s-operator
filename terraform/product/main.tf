@@ -106,21 +106,20 @@ module "postgresql" {
   units              = var.postgresql.units
 }
 
-module "valkey" {
-  count  = local.deploy_valkey ? 1 : 0
-  source = "git::https://github.com/canonical/valkey-operator//terraform/charm?ref=v9/1.41.0"
+module "redis" {
+  count  = local.deploy_redis ? 1 : 0
+  source = "./modules/redis-k8s"
 
   model_uuid         = var.model_uuid
-  app_name           = var.valkey.app_name
-  channel            = var.valkey.channel
-  revision           = var.valkey.revision
-  base               = var.valkey.base
-  constraints        = var.valkey.constraints
-  config             = var.valkey.config
-  resources          = var.valkey.resources
-  storage_directives = var.valkey.storage_directives
-  units              = var.valkey.units
-  trust              = true
+  app_name           = var.redis.app_name
+  channel            = var.redis.channel
+  revision           = var.redis.revision
+  base               = var.redis.base
+  constraints        = var.redis.constraints
+  config             = var.redis.config
+  resources          = var.redis.resources
+  storage_directives = var.redis.storage_directives
+  units              = var.redis.units
 }
 
 ### INGRESS + TLS
@@ -223,7 +222,7 @@ resource "juju_access_secret" "smtp_password" {
   secret_id    = juju_secret.smtp_password[0].secret_id
 }
 
-### INTEGRATIONS: every Superset application to PostgreSQL and to Valkey
+### INTEGRATIONS: every Superset application to PostgreSQL and to Redis
 #
 # No ordering is imposed between the applications. Only the UI application migrates the metadata
 # database; the worker, the beat scheduler and mcp report `waiting for the UI to initialise the
@@ -246,20 +245,20 @@ resource "juju_integration" "superset_postgresql" {
   }
 }
 
-resource "juju_integration" "superset_valkey" {
+resource "juju_integration" "superset_redis" {
   for_each = local.superset_requires
 
   model_uuid = var.model_uuid
 
   application {
-    name     = each.value.valkey.name
-    endpoint = each.value.valkey.endpoint
+    name     = each.value.redis.name
+    endpoint = each.value.redis.endpoint
   }
 
   application {
-    name      = local.deploy_valkey ? module.valkey[0].provides.valkey_client.name : null
-    endpoint  = local.deploy_valkey ? module.valkey[0].provides.valkey_client.endpoint : null
-    offer_url = local.deploy_valkey ? null : var.valkey_offer_url
+    name      = local.deploy_redis ? module.redis[0].provides.redis.name : null
+    endpoint  = local.deploy_redis ? module.redis[0].provides.redis.endpoint : null
+    offer_url = local.deploy_redis ? null : var.redis_offer_url
   }
 }
 
@@ -303,24 +302,6 @@ resource "juju_integration" "traefik_certificates" {
   application {
     name     = module.traefik.application.name
     endpoint = module.traefik.requires.certificates
-  }
-
-  application {
-    name     = module.self_signed_certificates.app_name
-    endpoint = module.self_signed_certificates.provides.certificates
-  }
-}
-
-# The Superset applications reach Valkey with a password, so an in-module Valkey serves them over TLS
-# with a certificate from the same self-signed CA. The charm reads the CA from the relation.
-resource "juju_integration" "valkey_certificates" {
-  count = local.deploy_valkey ? 1 : 0
-
-  model_uuid = var.model_uuid
-
-  application {
-    name     = module.valkey[0].requires.client_certificates.name
-    endpoint = module.valkey[0].requires.client_certificates.endpoint
   }
 
   application {

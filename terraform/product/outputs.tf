@@ -25,7 +25,7 @@ output "models" {
         },
         local.enable_mcp ? { superset-mcp = module.superset_mcp[0].application.name } : {},
         local.deploy_postgresql ? { postgresql-k8s = module.postgresql[0].application_name } : {},
-        local.deploy_valkey ? { valkey = module.valkey[0].app_name } : {},
+        local.deploy_redis ? { redis-k8s = module.redis[0].application.name } : {},
         local.enable_sso ? {
           oauth-external-idp-integrator = module.oauth_external_idp_integrator[0].application.name
         } : {},
@@ -42,7 +42,7 @@ output "offers" {
   description = "Offer URLs consumed by Superset (empty for a dependency deployed in-module)."
   value = {
     database      = var.database_offer_url
-    valkey        = var.valkey_offer_url
+    redis         = var.redis_offer_url
     trino_catalog = var.trino_catalog_offer_url
   }
 }
