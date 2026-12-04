@@ -8,20 +8,6 @@ concurrency:
   cancel-in-progress: true
 
 on:
-  pull_request:
-    paths:
-      - "src/**"
-      - "lib/**"
-      - "templates/**"
-      - "tests/conftest.py"
-      - "tests/integration/**"
-      - "superset_rock/**"
-      - "charmcraft.yaml"
-      - "artifacts.yaml"
-      - "spread.yaml"
-      - "concierge-juju4.yaml"
-      - "tox.ini"
-      - ".github/workflows/integration_test_juju4.yaml"
   schedule:
     - cron: "0 3 * * 2"
   workflow_dispatch:

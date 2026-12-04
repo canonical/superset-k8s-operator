@@ -110,8 +110,7 @@ CI runs the integration suite twice:
 - on Juju 4, through [charm-ci](https://github.com/canonical/charm-ci)
   ([`integration_test_juju4.yaml`](./.github/workflows/integration_test_juju4.yaml),
   configured by `artifacts.yaml`, `spread.yaml` and `concierge-juju4.yaml`).
-  It runs weekly and on pull requests that change the charm, the rock or the
-  tests, and it does not block publishing. Its `integration-juju4` tox
+  It runs weekly, and it does not block publishing. Its `integration-juju4` tox
   environment adds charm-ci's pytest plugin, which supplies the charm and the
   image instead of `--charm-file` and `--superset-image`.
 
