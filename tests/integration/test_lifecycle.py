@@ -167,6 +167,10 @@ def test_a_rescheduled_pod_recovers_on_its_own(
     And the saved chart is still there
     """
     juju = superset_deployment
+    if juju.version().major == 4:
+        pytest.xfail(
+            "Juju 4 intermittently loses the recreated unit's Redis relation"
+        )
 
     with given("a Superset deployment holding a saved chart"):
         session, url = steps.api_session(juju)
