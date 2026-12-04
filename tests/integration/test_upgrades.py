@@ -95,12 +95,15 @@ def a_published_deployment(request: pytest.FixtureRequest):
 
     channel = request.param
     version = jubilant.Juju().version()
-    if (
-        channel in FEWER_ENDPOINTS_BASELINES
-        and version.major == 4
-        and version.tuple < JUJU_REFRESH_FIXED
-    ):
-        pytest.xfail(f"Juju {version} cannot refresh onto new endpoints")
+    if channel in FEWER_ENDPOINTS_BASELINES and version.major == 4:
+        if version.tuple < JUJU_REFRESH_FIXED:
+            pytest.xfail(f"Juju {version} cannot refresh onto new endpoints")
+        else:
+            logger.warning(
+                "Juju %s refreshes onto new endpoints; the "
+                "FEWER_ENDPOINTS_BASELINES workaround may be removed",
+                version,
+            )
 
     keep = request.config.getoption("--keep-models")
     with jubilant.temp_model(keep=keep) as juju:
