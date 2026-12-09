@@ -410,6 +410,25 @@ config:
       type: int
       default: 500
 
+    announcement-text:
+      description: |
+        Short notice shown as a coloured tag in the navbar, e.g. to signal
+        maintenance or an ongoing disruption. It is visible on every page,
+        including dashboards. An empty value hides the tag. Changes apply on
+        the next `juju config` without redeploying the application.
+
+        Applies to: the UI application, which renders the navbar.
+      type: string
+
+    announcement-color:
+      description: |
+        Colour of the `announcement-text` tag. One of Ant Design's semantic
+        colours: 'error', 'warning', 'success', 'processing' or 'default'.
+
+        Applies to: the UI application, as for `announcement-text`.
+      type: string
+      default: error
+
     # Worker configs
 
     celery-worker-concurrency:

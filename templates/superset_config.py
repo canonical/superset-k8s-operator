@@ -48,6 +48,21 @@ if extra_sequential := os.getenv("EXTRA_SEQUENTIAL_COLOR_SCHEMES"):
 if extra_categorical := os.getenv("EXTRA_CATEGORICAL_COLOR_SCHEMES"):
     EXTRA_CATEGORICAL_COLOR_SCHEMES = json.loads(extra_categorical)
 
+# Maintenance / disruption announcement tag shown in the navbar. Empty text
+# leaves Superset's default configuration untouched, which hides the tag.
+_announcement_text = os.getenv("ANNOUNCEMENT_TEXT", "").strip()
+if _announcement_text:
+    ENVIRONMENT_TAG_CONFIG = {
+        "variable": "ANNOUNCEMENT_BADGE",
+        "values": {
+            "enabled": {
+                "color": os.getenv("ANNOUNCEMENT_COLOR", "error"),
+                "text": _announcement_text,
+            }
+        },
+    }
+    os.environ["ANNOUNCEMENT_BADGE"] = "enabled"
+
 # StatsD logging
 STATS_LOGGER = StatsdStatsLogger(host="localhost", port=os.getenv("STATSD_PORT"))
 

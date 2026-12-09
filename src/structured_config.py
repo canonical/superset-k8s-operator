@@ -41,6 +41,8 @@ class CharmConfig(BaseConfigModel):
     """Manager for the structured configuration."""
 
     allow_image_domains: Optional[str]
+    announcement_color: str
+    announcement_text: Optional[str]
     signing_keys_secret_id: str
     charm_function: FunctionType
     cache_warmup: bool
@@ -102,6 +104,28 @@ class CharmConfig(BaseConfigModel):
         """
         if value == "" and field.allow_none:
             return None
+        return value
+
+    @validator("announcement_color")
+    @classmethod
+    def announcement_color_validator(cls, value: str) -> str:
+        """Check validity of `announcement_color` field.
+
+        Args:
+            value: announcement-color value
+
+        Returns:
+            the announcement color if it is one of Ant Design's semantic
+            colors.
+
+        Raises:
+            ValueError: in case the color is not supported.
+        """
+        allowed = {"error", "warning", "success", "processing", "default"}
+        if value not in allowed:
+            raise ValueError(
+                f"Color must be one of: {', '.join(sorted(allowed))}."
+            )
         return value
 
     @validator("sqlalchemy_pool_size")
