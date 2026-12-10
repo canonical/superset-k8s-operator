@@ -59,7 +59,7 @@ if _env_tag_text:
         "variable": "ENVIRONMENT_TAG_VALUE",
         "values": {
             "enabled": {
-                "color": os.getenv("ENVIRONMENT_TAG_COLOR", "error"),
+                "color": os.getenv("ENVIRONMENT_TAG_COLOR") or "error",
                 "text": _env_tag_text,
             }
         },
