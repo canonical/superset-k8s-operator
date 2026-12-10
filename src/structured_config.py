@@ -41,6 +41,8 @@ class CharmConfig(BaseConfigModel):
     """Manager for the structured configuration."""
 
     allow_image_domains: Optional[str]
+    environment_tag_color: Optional[str]
+    environment_tag_text: Optional[str]
     signing_keys_secret_id: str
     charm_function: FunctionType
     cache_warmup: bool
@@ -102,6 +104,35 @@ class CharmConfig(BaseConfigModel):
         """
         if value == "" and field.allow_none:
             return None
+        return value
+
+    @validator("environment_tag_color")
+    @classmethod
+    def environment_tag_color_validator(
+        cls, value: Optional[str]
+    ) -> Optional[str]:
+        """Check validity of `environment_tag_color` field.
+
+        An unset (empty) color is allowed and falls back to the default in the
+        Superset template.
+
+        Args:
+            value: environment-tag-color value
+
+        Returns:
+            the environment tag color if it is one of Ant Design's semantic
+            colors, or None when unset.
+
+        Raises:
+            ValueError: in case the color is not supported.
+        """
+        if value is None:
+            return value
+        allowed = {"error", "warning", "success", "processing", "default"}
+        if value not in allowed:
+            raise ValueError(
+                f"Color must be one of: {', '.join(sorted(allowed))}."
+            )
         return value
 
     @validator("sqlalchemy_pool_size")

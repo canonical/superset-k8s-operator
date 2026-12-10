@@ -410,6 +410,25 @@ config:
       type: int
       default: 500
 
+    environment-tag-text:
+      description: |
+        Text shown as an environment tag in the navbar, e.g. to signal
+        maintenance or an ongoing disruption. It is visible on every page,
+        including dashboards. An empty value leaves Superset's default
+        environment tag behaviour untouched.
+
+        Applies to: the UI application, which renders the navbar.
+      type: string
+
+    environment-tag-color:
+      description: |
+        Colour of the `environment-tag-text` tag. One of Ant Design's semantic
+        colours: 'error', 'warning', 'success', 'processing' or 'default'.
+        When unset, the default colour is used.
+
+        Applies to: the UI application, as for `environment-tag-text`.
+      type: string
+
     # Worker configs
 
     celery-worker-concurrency:
