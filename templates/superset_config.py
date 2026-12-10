@@ -48,20 +48,23 @@ if extra_sequential := os.getenv("EXTRA_SEQUENTIAL_COLOR_SCHEMES"):
 if extra_categorical := os.getenv("EXTRA_CATEGORICAL_COLOR_SCHEMES"):
     EXTRA_CATEGORICAL_COLOR_SCHEMES = json.loads(extra_categorical)
 
-# Maintenance / disruption announcement tag shown in the navbar. Empty text
-# leaves Superset's default configuration untouched, which hides the tag.
-_announcement_text = os.getenv("ANNOUNCEMENT_TEXT", "").strip()
-if _announcement_text:
+# Environment tag shown in the navbar. This is a runtime override: empty text
+# leaves Superset's default ENVIRONMENT_TAG_CONFIG untouched, which keeps the
+# built-in behaviour. The tag binds to a private variable (ENVIRONMENT_TAG_VALUE)
+# rather than SUPERSET_ENV, which is also consumed elsewhere in Superset
+# (RATELIMIT_ENABLED) and must not be overwritten.
+_env_tag_text = os.getenv("ENVIRONMENT_TAG_TEXT", "").strip()
+if _env_tag_text:
     ENVIRONMENT_TAG_CONFIG = {
-        "variable": "ANNOUNCEMENT_BADGE",
+        "variable": "ENVIRONMENT_TAG_VALUE",
         "values": {
             "enabled": {
-                "color": os.getenv("ANNOUNCEMENT_COLOR", "error"),
-                "text": _announcement_text,
+                "color": os.getenv("ENVIRONMENT_TAG_COLOR", "error"),
+                "text": _env_tag_text,
             }
         },
     }
-    os.environ["ANNOUNCEMENT_BADGE"] = "enabled"
+    os.environ["ENVIRONMENT_TAG_VALUE"] = "enabled"
 
 # StatsD logging
 STATS_LOGGER = StatsdStatsLogger(host="localhost", port=os.getenv("STATSD_PORT"))

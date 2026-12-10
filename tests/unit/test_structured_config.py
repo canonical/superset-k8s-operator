@@ -117,16 +117,26 @@ def test_product_related_values(ctx, state) -> None:
     check_valid_values(ctx, state, "charm-function", accepted_values)
 
 
-def test_announcement_color(ctx, state) -> None:
-    """Check the announcement-color accepts only Ant Design semantic colors."""
+def test_environment_tag_color(ctx, state) -> None:
+    """Check environment-tag-color accepts only Ant Design semantic colors."""
     check_valid_values(
         ctx,
         state,
-        "announcement-color",
+        "environment-tag-color",
         ["error", "warning", "success", "processing", "default"],
     )
     check_invalid_values(
-        ctx, state, "announcement-color", ["foo", "info", "red", "blue"]
+        ctx, state, "environment-tag-color", ["foo", "info", "red", "blue"]
+    )
+
+
+def test_environment_tag_color_optional(ctx, state) -> None:
+    """The environment-tag-color is optional and defaults to None when unset."""
+    assert (
+        read_config(
+            ctx, state, {"environment-tag-color": ""}, "environment_tag_color"
+        )
+        is None
     )
 
 

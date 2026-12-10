@@ -44,8 +44,8 @@ logger = logging.getLogger(__name__)
 
 WANT_ENVIRONMENT = {
     "ALLOW_IMAGE_DOMAINS": None,
-    "ANNOUNCEMENT_TEXT": None,
-    "ANNOUNCEMENT_COLOR": "error",
+    "ENVIRONMENT_TAG_TEXT": None,
+    "ENVIRONMENT_TAG_COLOR": None,
     "SUPERSET_SECRET_KEY": SECRET_KEY,
     "CHARM_FUNCTION": "app-gunicorn",
     "SQL_ALCHEMY_URI": "postgresql://postgres_user:admin@myhost:5432/superset",
@@ -168,20 +168,20 @@ def test_config_changed(ctx):
     assert state_out.unit_status == ActiveStatus("Status check: UP")
 
 
-def test_announcement_config_populates_environment(ctx):
-    """The announcement config drives the navbar environment tag variables."""
+def test_environment_tag_config_populates_environment(ctx):
+    """The environment-tag config drives the navbar environment tag variables."""
     state_in = build_state(
         config={
-            "announcement-text": "Partial outage",
-            "announcement-color": "error",
+            "environment-tag-text": "Partial outage",
+            "environment-tag-color": "error",
         }
     )
 
     state_out = ctx.run(ctx.on.config_changed(), state_in)
 
     environment = superset_environment(state_out)
-    assert environment["ANNOUNCEMENT_TEXT"] == "Partial outage"
-    assert environment["ANNOUNCEMENT_COLOR"] == "error"
+    assert environment["ENVIRONMENT_TAG_TEXT"] == "Partial outage"
+    assert environment["ENVIRONMENT_TAG_COLOR"] == "error"
 
 
 def test_ingress_requirer_publishes_databag(ctx):
