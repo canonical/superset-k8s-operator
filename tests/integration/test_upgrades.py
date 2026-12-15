@@ -30,6 +30,12 @@ BASELINES = ["5/stable", "6/stable"]
 # and the branch that reads it once it is empty.
 LEGACY_SECRET_KEY_BASELINES = frozenset({"5/stable"})
 
+# Baselines that lack endpoints that the charm declares. Juju 4.0.16 and
+# earlier refuse this refresh (juju/juju#23819); drop this when CI runs
+# 4.0.17 or later.
+MISSING_ENDPOINTS_BASELINES = frozenset({"5/stable"})
+JUJU_REFRESH_FIXED = (4, 0, 17)
+
 
 def configure_signing_keys(juju: jubilant.Juju, app: str) -> None:
     """Give an application the signing keys secret this charm requires.
@@ -88,6 +94,17 @@ def a_published_deployment(request: pytest.FixtureRequest):
         pytest.skip("a kept model no longer holds a published release")
 
     channel = request.param
+    version = jubilant.Juju().version()
+    if channel in MISSING_ENDPOINTS_BASELINES and version.major == 4:
+        if version.tuple < JUJU_REFRESH_FIXED:
+            pytest.xfail(f"Juju {version} cannot refresh onto new endpoints")
+        else:
+            logger.warning(
+                "Juju %s refreshes onto new endpoints; the "
+                "MISSING_ENDPOINTS_BASELINES workaround may be removed",
+                version,
+            )
+
     keep = request.config.getoption("--keep-models")
     with jubilant.temp_model(keep=keep) as juju:
         juju.wait_timeout = steps.DEPLOY_TIMEOUT
