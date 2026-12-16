@@ -729,6 +729,8 @@ class SupersetK8SCharm(TypedCharmBase[CharmConfig]):
 
         env = {
             "ALLOW_IMAGE_DOMAINS": self.config["allow-image-domains"],
+            "ENVIRONMENT_TAG_TEXT": self.config["environment-tag-text"],
+            "ENVIRONMENT_TAG_COLOR": self.config["environment-tag-color"],
             "SUPERSET_SECRET_KEY": signing_keys["secret-key"],
             "ADMIN_PASSWORD": self.admin_password(),
             "CHARM_FUNCTION": self.config["charm-function"].value,
